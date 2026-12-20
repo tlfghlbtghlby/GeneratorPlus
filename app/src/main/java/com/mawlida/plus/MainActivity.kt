@@ -374,7 +374,8 @@ fun HomeScreen(
             OutlinedButton({ showNotes = true }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
                 Text(if (unread > 0) "الإشعارات ($unread جديد)" else "الإشعارات")
             }
-            if (showNotes) NotesDialog(api, notes, onUpdate = { notes = it }) { showNotes = false }
+            val homeScope = rememberCoroutineScope()
+            if (showNotes) NotesDialog(api, notes, homeScope, onUpdate = { notes = it }) { showNotes = false }
 
             Text("المظهر", fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -484,9 +485,11 @@ fun ChangePasswordDialog(api: Api, onClose: () -> Unit) {
 }
 
 @Composable
-fun NotesDialog(api: Api, notes: List<Note>, onUpdate: (List<Note>) -> Unit, onClose: () -> Unit) {
+fun NotesDialog(
+    api: Api, notes: List<Note>, scope: kotlinx.coroutines.CoroutineScope,
+    onUpdate: (List<Note>) -> Unit, onClose: () -> Unit
+) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val df = remember { java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US) }
     AlertDialog(
         onDismissRequest = onClose,
