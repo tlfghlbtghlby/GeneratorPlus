@@ -23,8 +23,14 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload APK
+      - name: Upload owners app APK
         uses: actions/upload-artifact@v4
         with:
           name: GeneratorPlus-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Upload admin app APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeneratorPlusAdmin-debug-apk
+          path: admin/build/outputs/apk/debug/*.apk

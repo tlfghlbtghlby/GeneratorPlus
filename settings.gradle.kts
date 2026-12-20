@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "GeneratorPlus"
 include(":app")
+include(":admin")
