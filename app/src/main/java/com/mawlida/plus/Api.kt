@@ -11,8 +11,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
-const val SUPABASE_URL = "https://REPLACE_ME.invalid"
-const val SUPABASE_KEY = "REPLACE_ME"
+const val SUPABASE_URL = "https://xooigohbmeuparymfuaq.supabase.co"
+const val SUPABASE_KEY = "sb_publishable_bcUAo41R137CiZ8dTUF5_Q_obcKNVvC"
 
 class ApiException(msg: String) : Exception(msg)
 
