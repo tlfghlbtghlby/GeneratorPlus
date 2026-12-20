@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -193,9 +194,8 @@ fun OwnersTab(api: Api, owners: List<Owner>, error: String, scope: CoroutineScop
         Text("عدد الحسابات: ${owners.size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         shown.forEach { o ->
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                onClick = { picked = o }) {
+            Card(Modifier.fillMaxWidth().clickable { picked = o }, shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(14.dp)) {
                     Text(o.generatorName.ifBlank { "بدون اسم" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text("${o.ownerName} · ${o.phone}", color = MaterialTheme.colorScheme.onSurfaceVariant)
