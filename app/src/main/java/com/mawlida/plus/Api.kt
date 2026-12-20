@@ -159,6 +159,11 @@ class Api(ctx: Context) {
         call("POST", "$SUPABASE_URL/auth/v1/logout?scope=others", "{}")
     }
 
+    /** Permanently deletes this account and all its data. */
+    suspend fun deleteMyAccount() {
+        call("POST", rest("rpc/delete_my_account"), "{}")
+    }
+
     suspend fun registerDevice(pushToken: String) {
         call("POST", rest("rpc/register_device"), JSONObject().put("p_token", pushToken).toString())
     }
