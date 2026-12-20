@@ -31,6 +31,8 @@ data class License(val plan: String, val startsAt: Long, val expiresAt: Long, va
 }
 
 /** Settings the owner of the service controls remotely (contact number, links, notices). */
+data class Note(val id: String, val title: String, val body: String, val link: String, val at: Long, val read: Boolean)
+
 data class RemoteSettings(
     val whatsappNumber: String = "",
     val whatsappLink: String = "",
@@ -155,6 +157,34 @@ class Api(ctx: Context) {
     /** Signs out every other session and phone of this account, keeping this one. */
     suspend fun signOutOthers() {
         call("POST", "$SUPABASE_URL/auth/v1/logout?scope=others", "{}")
+    }
+
+    suspend fun registerDevice(pushToken: String) {
+        call("POST", rest("rpc/register_device"), JSONObject().put("p_token", pushToken).toString())
+    }
+
+    suspend fun unregisterDevice(pushToken: String) {
+        try { call("POST", rest("rpc/unregister_device"), JSONObject().put("p_token", pushToken).toString()) }
+        catch (e: Exception) { }
+    }
+
+    suspend fun notes(): List<Note> {
+        val a = JSONArray(call("GET", rest("notifications?select=id,title,body,link,created_at&order=created_at.desc&limit=40")))
+        val r = JSONArray(call("GET", rest("notification_reads?select=notification_id&limit=500")))
+        val seen = HashSet<String>()
+        for (i in 0 until r.length()) seen.add(r.getJSONObject(i).getString("notification_id"))
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            Note(o.getString("id"), o.getString("title"), o.getString("body"), o.optString("link"),
+                parseTime(o.getString("created_at")), seen.contains(o.getString("id")))
+        }
+    }
+
+    suspend fun markRead(id: String) {
+        try {
+            call("POST", rest("notification_reads?on_conflict=owner_id,notification_id"),
+                JSONObject().put("notification_id", id).toString())
+        } catch (e: Exception) { }
     }
 
     fun logout() {

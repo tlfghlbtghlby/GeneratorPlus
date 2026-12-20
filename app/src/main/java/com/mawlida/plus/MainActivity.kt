@@ -1,6 +1,9 @@
 package com.mawlida.plus
 
+import android.Manifest
 import android.content.Context
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -66,6 +69,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val api = Api(applicationContext)
         val themePrefs = ThemePrefs(applicationContext)
+        ensureChannel(applicationContext)
+        val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        if (Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             var mode by remember { mutableStateOf(themePrefs.get()) }
             GeneratorTheme(mode) {
@@ -106,10 +112,18 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             }
             if (!license.isValid()) { screen = Screen.Locked(settings); return }
             screen = Screen.Home(api.myProfile(), license, settings)
+            scope.launch {
+                try { pushTokenOrNull()?.let { api.registerDevice(it) } } catch (e: Exception) { }
+            }
         } catch (e: ApiException) {
             message = e.message ?: "حدث خطأ"
             screen = Screen.Auth
         }
+    }
+
+    suspend fun signOut() {
+        try { pushTokenOrNull()?.let { api.unregisterDevice(it) } } catch (e: Exception) { }
+        api.logout(); message = ""; screen = Screen.Auth
     }
 
     LaunchedEffect(Unit) {
@@ -128,12 +142,12 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
         is Screen.Locked -> LockedScreen(
             s.settings,
             onRetry = { scope.launch { screen = Screen.Loading; enter() } },
-            onLogout = { api.logout(); message = ""; screen = Screen.Auth }
+            onLogout = { scope.launch { signOut() } }
         )
         is Screen.Home -> HomeScreen(
             api, s, mode, onMode,
             onRefresh = { scope.launch { enter() } },
-            onLogout = { api.logout(); message = ""; screen = Screen.Auth }
+            onLogout = { scope.launch { signOut() } }
         )
     }
 }
@@ -353,6 +367,15 @@ fun HomeScreen(
                 }
             }
 
+            var notes by remember { mutableStateOf<List<Note>>(emptyList()) }
+            var showNotes by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { try { notes = api.notes() } catch (e: Exception) { } }
+            val unread = notes.count { !it.read }
+            OutlinedButton({ showNotes = true }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
+                Text(if (unread > 0) "الإشعارات ($unread جديد)" else "الإشعارات")
+            }
+            if (showNotes) NotesDialog(api, notes, onUpdate = { notes = it }) { showNotes = false }
+
             Text("المظهر", fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(ThemeMode.SYSTEM to "تلقائي", ThemeMode.LIGHT to "فاتح", ThemeMode.DARK to "داكن").forEach { (m, label) ->
@@ -457,5 +480,45 @@ fun ChangePasswordDialog(api: Api, onClose: () -> Unit) {
             }) { Text("حفظ") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+fun NotesDialog(api: Api, notes: List<Note>, onUpdate: (List<Note>) -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val df = remember { java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("الإشعارات") },
+        text = {
+            if (notes.isEmpty()) Text("لا توجد إشعارات حالياً.")
+            else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                notes.forEach { n ->
+                    Card(colors = CardDefaults.cardColors(
+                        containerColor = if (n.read) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(n.title, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(n.body)
+                            Spacer(Modifier.height(4.dp))
+                            Text(df.format(java.util.Date(n.at)), fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (n.link.isNotEmpty()) TextButton({ openLink(ctx, n.link) }) { Text("فتح الرابط") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                val unreadIds = notes.filter { !it.read }.map { it.id }
+                scope.launch {
+                    unreadIds.forEach { api.markRead(it) }
+                    onUpdate(notes.map { it.copy(read = true) })
+                }
+                onClose()
+            }) { Text("إغلاق") }
+        }
     )
 }
