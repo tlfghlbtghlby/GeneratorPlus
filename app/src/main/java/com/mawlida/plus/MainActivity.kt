@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -130,7 +131,7 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             onLogout = { api.logout(); message = ""; screen = Screen.Auth }
         )
         is Screen.Home -> HomeScreen(
-            s, mode, onMode,
+            api, s, mode, onMode,
             onRefresh = { scope.launch { enter() } },
             onLogout = { api.logout(); message = ""; screen = Screen.Auth }
         )
@@ -319,7 +320,7 @@ fun LockedScreen(settings: RemoteSettings, onRetry: () -> Unit, onLogout: () -> 
 
 @Composable
 fun HomeScreen(
-    s: Screen.Home, mode: ThemeMode, onMode: (ThemeMode) -> Unit,
+    api: Api, s: Screen.Home, mode: ThemeMode, onMode: (ThemeMode) -> Unit,
     onRefresh: () -> Unit, onLogout: () -> Unit
 ) {
     val name = s.profile?.generatorName?.ifBlank { "مولدتي" } ?: "مولدتي"
@@ -365,9 +366,96 @@ fun HomeScreen(
             Text("للتواصل والدعم", fontWeight = FontWeight.Bold)
             ContactButtons(s.settings)
 
+            Spacer(Modifier.height(4.dp))
+            var showPassword by remember { mutableStateOf(false) }
+            OutlinedButton({ showPassword = true }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                Text("تغيير كلمة المرور")
+            }
+            if (showPassword) ChangePasswordDialog(api) { showPassword = false }
+
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onRefresh, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("تحديث") }
             TextButton(onLogout, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
         }
     }
+}
+
+@Composable
+fun ChangePasswordDialog(api: Api, onClose: () -> Unit) {
+    var current by remember { mutableStateOf("") }
+    var next by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var changed by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    if (done.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = onClose,
+            title = { Text("تم") },
+            text = { Text(done) },
+            confirmButton = { TextButton(onClose) { Text("حسناً") } }
+        )
+        return
+    }
+
+    if (changed) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("تم تغيير كلمة المرور") },
+            text = { Text("هل تريد تسجيل الخروج من باقي الجلسات والهواتف المسجّل بها هذا الحساب؟") },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try { api.signOutOthers(); done = "تم تسجيل الخروج من باقي الأجهزة." }
+                        catch (e: ApiException) { done = "تعذر تسجيل الخروج من باقي الأجهزة، حاول لاحقاً." }
+                        busy = false
+                    }
+                }) { Text("نعم، سجّل خروج الباقي") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = onClose) { Text("لا، أبقِ الباقي") }
+            }
+        )
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("تغيير كلمة المرور") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(current, { current = it }, label = { Text("كلمة المرور الحالية") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(next, { next = it }, label = { Text("كلمة المرور الجديدة") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(again, { again = it }, label = { Text("تأكيد كلمة المرور الجديدة") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation())
+                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                error = when {
+                    current.isEmpty() -> "اكتب كلمة المرور الحالية"
+                    next.length < 8 -> "كلمة المرور الجديدة يجب أن تكون 8 أحرف أو أكثر"
+                    next != again -> "تأكيد كلمة المرور غير مطابق"
+                    next == current -> "اختر كلمة مرور مختلفة عن الحالية"
+                    else -> ""
+                }
+                if (error.isEmpty()) {
+                    busy = true
+                    scope.launch {
+                        try { api.changePassword(current, next); changed = true }
+                        catch (e: ApiException) { error = e.message ?: "حدث خطأ" }
+                        busy = false
+                    }
+                }
+            }) { Text("حفظ") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("إلغاء") } }
+    )
 }

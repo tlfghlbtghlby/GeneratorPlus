@@ -47,6 +47,7 @@ class Api(ctx: Context) {
     private val json = "application/json".toMediaType()
     var token: String? = null
     var userId: String? = null
+    var email: String = ""
 
     private suspend fun raw(
         method: String, url: String, body: String? = null, auth: Boolean = true
@@ -115,6 +116,7 @@ class Api(ctx: Context) {
     private fun save(o: JSONObject) {
         token = o.getString("access_token")
         userId = o.getJSONObject("user").getString("id")
+        email = o.getJSONObject("user").optString("email", email)
         prefs.edit().putString("refresh", o.getString("refresh_token")).apply()
     }
 
@@ -139,8 +141,24 @@ class Api(ctx: Context) {
         return if (o.has("access_token") && !o.isNull("access_token")) { save(o); true } else false
     }
 
+    /** Verifies the current password, then sets the new one. Other devices stay signed in until [signOutOthers]. */
+    suspend fun changePassword(current: String, newPassword: String) {
+        if (email.isEmpty()) throw ApiException("أعد تسجيل الدخول ثم حاول مرة أخرى")
+        try {
+            login(email, current)
+        } catch (e: ApiException) {
+            throw ApiException("كلمة المرور الحالية غير صحيحة")
+        }
+        call("PUT", "$SUPABASE_URL/auth/v1/user", JSONObject().put("password", newPassword).toString())
+    }
+
+    /** Signs out every other session and phone of this account, keeping this one. */
+    suspend fun signOutOthers() {
+        call("POST", "$SUPABASE_URL/auth/v1/logout?scope=others", "{}")
+    }
+
     fun logout() {
-        token = null; userId = null
+        token = null; userId = null; email = ""
         prefs.edit().clear().apply()
     }
 
