@@ -10,6 +10,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 const val SUPABASE_URL = "https://xooigohbmeuparymfuaq.supabase.co"
 const val SUPABASE_KEY = "sb_publishable_bcUAo41R137CiZ8dTUF5_Q_obcKNVvC"
@@ -17,16 +20,25 @@ const val SUPABASE_KEY = "sb_publishable_bcUAo41R137CiZ8dTUF5_Q_obcKNVvC"
 class ApiException(msg: String) : Exception(msg)
 
 data class Profile(
-    val id: String, val email: String, val username: String,
-    val fullName: String, val role: String, val active: Boolean
+    val ownerName: String, val phone: String, val generatorName: String,
+    val governorate: String, val area: String
 )
-data class Subscriber(
-    val id: String, val name: String, val phone: String,
-    val amps: Double, val gold: Boolean
-)
-data class Payment(
-    val id: String, val subscriberId: String, val amount: Double,
-    val period: String, val note: String, val paidAt: String
+
+data class License(val plan: String, val startsAt: Long, val expiresAt: Long, val active: Boolean) {
+    fun isValid(now: Long = System.currentTimeMillis()) = active && now >= startsAt && now < expiresAt
+    fun daysLeft(now: Long = System.currentTimeMillis()): Int =
+        if (expiresAt <= now) 0 else (((expiresAt - now) + 86_399_999L) / 86_400_000L).toInt()
+}
+
+/** Settings the owner of the service controls remotely (contact number, links, notices). */
+data class RemoteSettings(
+    val whatsappNumber: String = "",
+    val whatsappLink: String = "",
+    val telegramLink: String = "",
+    val supportLink: String = "",
+    val websiteLink: String = "",
+    val notice: String = "",
+    val maintenance: Boolean = false
 )
 
 class Api(ctx: Context) {
@@ -36,14 +48,12 @@ class Api(ctx: Context) {
     var token: String? = null
     var userId: String? = null
 
-    private suspend fun call(
-        method: String, url: String, body: String? = null,
-        auth: Boolean = true, prefer: String? = null
-    ): String = withContext(Dispatchers.IO) {
+    private suspend fun raw(
+        method: String, url: String, body: String? = null, auth: Boolean = true
+    ): Pair<Int, String> = withContext(Dispatchers.IO) {
         val b = Request.Builder().url(url)
             .header("apikey", SUPABASE_KEY)
             .header("Authorization", "Bearer " + (if (auth) token ?: SUPABASE_KEY else SUPABASE_KEY))
-        if (prefer != null) b.header("Prefer", prefer)
         val rb = when {
             body != null -> body.toRequestBody(json)
             method == "GET" || method == "DELETE" -> null
@@ -51,30 +61,54 @@ class Api(ctx: Context) {
         }
         b.method(method, rb)
         try {
-            http.newCall(b.build()).execute().use { r ->
-                val t = r.body?.string().orEmpty()
-                if (!r.isSuccessful) throw ApiException(errText(t))
-                t
-            }
+            http.newCall(b.build()).execute().use { r -> Pair(r.code, r.body?.string().orEmpty()) }
         } catch (e: IOException) {
             throw ApiException("تعذر الاتصال بالإنترنت")
         }
+    }
+
+    private suspend fun call(
+        method: String, url: String, body: String? = null, auth: Boolean = true
+    ): String {
+        var (code, text) = raw(method, url, body, auth)
+        if (code == 401 && auth && refreshToken() != null && refresh()) {
+            val again = raw(method, url, body, auth)
+            code = again.first; text = again.second
+        }
+        if (code !in 200..299) throw ApiException(errText(text))
+        return text
+    }
+
+    private fun refreshToken() = prefs.getString("refresh", null)
+
+    private suspend fun refresh(): Boolean {
+        val rt = refreshToken() ?: return false
+        return try {
+            val (code, t) = raw("POST", "$SUPABASE_URL/auth/v1/token?grant_type=refresh_token",
+                JSONObject().put("refresh_token", rt).toString(), auth = false)
+            if (code in 200..299) { save(JSONObject(t)); true } else false
+        } catch (e: Exception) { false }
     }
 
     private fun errText(t: String): String {
         val m = try {
             val o = JSONObject(t)
             o.optString("error_description").ifEmpty {
-                o.optString("msg").ifEmpty {
-                    o.optString("message").ifEmpty { o.optString("error") }
-                }
+                o.optString("msg").ifEmpty { o.optString("message").ifEmpty { o.optString("error") } }
             }
         } catch (e: Exception) { t }
         return when {
-            m.contains("Invalid login", true) -> "اسم المستخدم أو كلمة المرور غير صحيحة"
+            m.contains("Invalid login", true) -> "البريد أو كلمة المرور غير صحيحة"
+            m.contains("already registered", true) || m.contains("already been registered", true) ->
+                "هذا البريد مسجل مسبقاً"
+            m.contains("Password should", true) || m.contains("weak", true) ->
+                "كلمة المرور ضعيفة، استخدم 8 أحرف أو أكثر"
+            m.contains("not confirmed", true) -> "فعّل بريدك الإلكتروني أولاً ثم سجّل الدخول"
             m.contains("banned", true) -> "هذا الحساب موقوف"
-            m.isBlank() -> "حدث خطأ غير متوقع"
-            else -> m
+            m.contains("rate limit", true) || m.contains("too many", true) ->
+                "محاولات كثيرة، حاول بعد قليل"
+            m.contains("valid email", true) || m.contains("invalid format", true) -> "البريد الإلكتروني غير صحيح"
+            else -> "حدث خطأ غير متوقع، حاول مرة أخرى"
         }
     }
 
@@ -84,26 +118,25 @@ class Api(ctx: Context) {
         prefs.edit().putString("refresh", o.getString("refresh_token")).apply()
     }
 
-    suspend fun restore(): Boolean {
-        val rt = prefs.getString("refresh", null) ?: return false
-        return try {
-            val r = call("POST", "$SUPABASE_URL/auth/v1/token?grant_type=refresh_token",
-                JSONObject().put("refresh_token", rt).toString(), auth = false)
-            save(JSONObject(r)); true
-        } catch (e: Exception) { false }
+    suspend fun restore(): Boolean = refresh()
+
+    suspend fun login(email: String, password: String) {
+        val r = call("POST", "$SUPABASE_URL/auth/v1/token?grant_type=password",
+            JSONObject().put("email", email.trim()).put("password", password).toString(), auth = false)
+        save(JSONObject(r))
     }
 
-    suspend fun login(identifier: String, password: String) {
-        var email = identifier.trim()
-        if (!email.contains("@")) {
-            val r = call("POST", "$SUPABASE_URL/rest/v1/rpc/email_for_login",
-                JSONObject().put("identifier", email).toString(), auth = false)
-            email = r.trim().removeSurrounding("\"")
-            if (email.isEmpty() || email == "null") throw ApiException("اسم المستخدم أو كلمة المرور غير صحيحة")
-        }
-        val r = call("POST", "$SUPABASE_URL/auth/v1/token?grant_type=password",
-            JSONObject().put("email", email).put("password", password).toString(), auth = false)
-        save(JSONObject(r))
+    /** Returns true when the account is ready to use immediately, false when the email must be confirmed first. */
+    suspend fun signUp(email: String, password: String, p: Profile): Boolean {
+        val meta = JSONObject()
+            .put("owner_name", p.ownerName).put("phone", p.phone)
+            .put("generator_name", p.generatorName)
+            .put("governorate", p.governorate).put("area", p.area)
+        val r = call("POST", "$SUPABASE_URL/auth/v1/signup",
+            JSONObject().put("email", email.trim()).put("password", password).put("data", meta).toString(),
+            auth = false)
+        val o = JSONObject(r)
+        return if (o.has("access_token") && !o.isNull("access_token")) { save(o); true } else false
     }
 
     fun logout() {
@@ -112,76 +145,45 @@ class Api(ctx: Context) {
     }
 
     private fun rest(p: String) = "$SUPABASE_URL/rest/v1/$p"
-    private fun arr(s: String) = JSONArray(s)
 
-    private fun toProfile(o: JSONObject) = Profile(
-        o.getString("id"), o.getString("email"), o.optString("username", ""),
-        o.optString("full_name", ""), o.getString("role"), o.getBoolean("active")
-    )
-    private fun JSONObject.str(k: String) = if (isNull(k)) "" else getString(k)
-
-    suspend fun myProfile(): Profile =
-        toProfile(arr(call("GET", rest("profiles?id=eq.$userId&select=*"))).getJSONObject(0))
-
-    suspend fun owners(): List<Profile> {
-        val a = arr(call("GET", rest("profiles?role=eq.owner&select=*&order=created_at.desc")))
-        return (0 until a.length()).map { toProfile(a.getJSONObject(it)) }
+    private fun parseTime(s: String): Long {
+        val f = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+        f.timeZone = TimeZone.getTimeZone("UTC")
+        return f.parse(s.take(19))?.time ?: 0L
     }
 
-    suspend fun prices(): Pair<Double, Double> {
-        val o = arr(call("GET", rest("settings?owner_id=eq.$userId&select=*"))).getJSONObject(0)
-        return o.getDouble("normal_price") to o.getDouble("gold_price")
+    suspend fun myProfile(): Profile? {
+        val a = JSONArray(call("GET", rest("profiles?select=owner_name,phone,generator_name,governorate,area")))
+        if (a.length() == 0) return null
+        val o = a.getJSONObject(0)
+        return Profile(o.optString("owner_name"), o.optString("phone"), o.optString("generator_name"),
+            o.optString("governorate"), o.optString("area"))
     }
 
-    suspend fun savePrices(normal: Double, gold: Double) {
-        call("PATCH", rest("settings?owner_id=eq.$userId"),
-            JSONObject().put("normal_price", normal).put("gold_price", gold)
-                .put("updated_at", java.time.Instant.now().toString()).toString(),
-            prefer = "return=minimal")
+    suspend fun myLicense(): License? {
+        val a = JSONArray(call("GET", rest("licenses?select=plan,starts_at,expires_at,active")))
+        if (a.length() == 0) return null
+        val o = a.getJSONObject(0)
+        return License(o.getString("plan"), parseTime(o.getString("starts_at")),
+            parseTime(o.getString("expires_at")), o.getBoolean("active"))
     }
 
-    suspend fun subscribers(): List<Subscriber> {
-        val a = arr(call("GET", rest("subscribers?select=*&order=created_at.desc")))
-        return (0 until a.length()).map {
-            val o = a.getJSONObject(it)
-            Subscriber(o.getString("id"), o.getString("name"), o.str("phone"),
-                o.getDouble("amps"), o.getString("type") == "gold")
+    suspend fun settings(): RemoteSettings {
+        val a = JSONArray(call("GET", rest("app_config?select=key,value"), auth = false))
+        val m = HashMap<String, Any?>()
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            m[o.getString("key")] = o.opt("value")
         }
-    }
-
-    suspend fun saveSubscriber(id: String?, name: String, phone: String, amps: Double, gold: Boolean) {
-        val body = JSONObject().put("name", name).put("phone", phone).put("amps", amps)
-            .put("type", if (gold) "gold" else "normal").toString()
-        if (id == null) call("POST", rest("subscribers"), body, prefer = "return=minimal")
-        else call("PATCH", rest("subscribers?id=eq.$id"), body, prefer = "return=minimal")
-    }
-
-    suspend fun deleteSubscriber(id: String) { call("DELETE", rest("subscribers?id=eq.$id")) }
-
-    private fun toPayments(s: String): List<Payment> {
-        val a = arr(s)
-        return (0 until a.length()).map {
-            val o = a.getJSONObject(it)
-            Payment(o.getString("id"), o.getString("subscriber_id"), o.getDouble("amount"),
-                o.getString("period"), o.str("note"), o.getString("paid_at"))
-        }
-    }
-
-    suspend fun paymentsOfPeriod(period: String) =
-        toPayments(call("GET", rest("payments?period=eq.$period&select=*")))
-
-    suspend fun paymentsOf(subId: String) =
-        toPayments(call("GET", rest("payments?subscriber_id=eq.$subId&select=*&order=paid_at.desc&limit=30")))
-
-    suspend fun addPayment(subId: String, amount: Double, period: String, note: String) {
-        call("POST", rest("payments"),
-            JSONObject().put("subscriber_id", subId).put("amount", amount)
-                .put("period", period).put("note", note).toString(), prefer = "return=minimal")
-    }
-
-    suspend fun deletePayment(id: String) { call("DELETE", rest("payments?id=eq.$id")) }
-
-    suspend fun admin(body: JSONObject) {
-        call("POST", "$SUPABASE_URL/functions/v1/admin-users", body.toString())
+        fun s(k: String) = (m[k] as? String).orEmpty().trim()
+        return RemoteSettings(
+            whatsappNumber = s("contact_whatsapp"),
+            whatsappLink = s("link_whatsapp"),
+            telegramLink = s("link_telegram"),
+            supportLink = s("link_support"),
+            websiteLink = s("link_website"),
+            notice = s("notice"),
+            maintenance = (m["maintenance"] as? Boolean) ?: false
+        )
     }
 }
