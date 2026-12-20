@@ -329,31 +329,6 @@ fun LockedScreen(settings: RemoteSettings, onRetry: () -> Unit, onLogout: () -> 
             }
             TextButton(onLogout, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
 
-            var showDelete by remember { mutableStateOf(false) }
-            var deleteError by remember { mutableStateOf("") }
-            val deleteScope = rememberCoroutineScope()
-            TextButton({ showDelete = true }, Modifier.fillMaxWidth()) {
-                Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error)
-            }
-            if (showDelete) AlertDialog(
-                onDismissRequest = { showDelete = false },
-                title = { Text("حذف الحساب نهائياً") },
-                text = {
-                    Column {
-                        Text("سيتم حذف حسابك وجميع بياناتك (المشتركين والديون والدفعات والمصروفات) ولا يمكن التراجع عن ذلك.")
-                        if (deleteError.isNotEmpty()) Text(deleteError, color = MaterialTheme.colorScheme.error)
-                    }
-                },
-                confirmButton = {
-                    TextButton({
-                        deleteScope.launch {
-                            try { api.deleteMyAccount(); showDelete = false; onLogout() }
-                            catch (e: Exception) { deleteError = "تعذّر حذف الحساب، حاول مرة أخرى" }
-                        }
-                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = { TextButton({ showDelete = false }) { Text("إلغاء") } }
-            )
         }
     }
 }
@@ -426,6 +401,32 @@ fun HomeScreen(
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onRefresh, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("تحديث") }
             TextButton(onLogout, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
+
+            var showDelete by remember { mutableStateOf(false) }
+            var deleteError by remember { mutableStateOf("") }
+            val deleteScope = rememberCoroutineScope()
+            TextButton({ showDelete = true }, Modifier.fillMaxWidth()) {
+                Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error)
+            }
+            if (showDelete) AlertDialog(
+                onDismissRequest = { showDelete = false },
+                title = { Text("حذف الحساب نهائياً") },
+                text = {
+                    Column {
+                        Text("سيتم حذف حسابك وجميع بياناتك (المشتركين والديون والدفعات والمصروفات) ولا يمكن التراجع عن ذلك.")
+                        if (deleteError.isNotEmpty()) Text(deleteError, color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                confirmButton = {
+                    TextButton({
+                        deleteScope.launch {
+                            try { api.deleteMyAccount(); showDelete = false; onLogout() }
+                            catch (e: Exception) { deleteError = "تعذّر حذف الحساب، حاول مرة أخرى" }
+                        }
+                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton({ showDelete = false }) { Text("إلغاء") } }
+            )
         }
     }
 }
