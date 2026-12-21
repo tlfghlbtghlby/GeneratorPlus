@@ -2,7 +2,9 @@ package com.mawlida.plus
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,7 +56,10 @@ private fun waLink(phone: String, text: String): String {
 }
 
 /** Everything the screens need, worked out once per change. */
-class Book(val types: List<SubTypeE>, val subs: List<SubscriberE>, val pays: List<PaymentE>, val month: String) {
+class Book(
+    val types: List<SubTypeE>, val subs: List<SubscriberE>, val pays: List<PaymentE>, val month: String,
+    val res: List<ResourceE> = emptyList(), val wallet: List<WalletE> = emptyList()
+) {
     private val price = types.associate { it.id to it.ampPrice }
     val active = subs.filter { monthKeyOf(it.createdAt) <= month }
     fun typeName(s: SubscriberE) = types.firstOrNull { it.id == s.typeId }?.name ?: "—"
@@ -65,6 +70,9 @@ class Book(val types: List<SubTypeE>, val subs: List<SubscriberE>, val pays: Lis
     val totalPaid get() = pays.filter { it.month == month }.sumOf { it.amount }
     val totalLeft get() = active.sumOf { left(it) }
     val totalAmps get() = active.sumOf { it.amps }
+    val totalExpenses get() = res.filter { it.month == month }.sumOf { it.amount }
+    val net get() = totalPaid - totalExpenses
+    val walletBalance get() = wallet.sumOf { if (it.kind == "deposit") it.amount else -it.amount }
 }
 
 // ---------- shell with bottom navigation ----------
@@ -83,9 +91,11 @@ fun OwnerShell(
     val types by dao.types().collectAsState(initial = emptyList())
     val subs by dao.subscribers().collectAsState(initial = emptyList())
     val pays by dao.payments().collectAsState(initial = emptyList())
+    val res by dao.resources().collectAsState(initial = emptyList())
+    val wallet by dao.wallet().collectAsState(initial = emptyList())
     var month by remember { mutableStateOf(currentMonth()) }
     var tab by remember { mutableStateOf(0) }
-    val book = remember(types, subs, pays, month) { Book(types, subs, pays, month) }
+    val book = remember(types, subs, pays, res, wallet, month) { Book(types, subs, pays, month, res, wallet) }
 
     val sync = remember(db) { SyncEngine(api, dao, ctx) }
     val dirty by dao.dirtyCount().collectAsState(initial = 0)
@@ -112,7 +122,7 @@ fun OwnerShell(
         onDispose { try { cm.unregisterNetworkCallback(cb) } catch (e: Exception) { } }
     }
 
-    val items = listOf("🏠" to "الرئيسية", "👥" to "المشتركون", "💰" to "المستحقات", "⚙️" to "المزيد")
+    val items = listOf("🏠" to "الرئيسية", "👥" to "المشتركون", "🧾" to "المستحقات", "💰" to "المالية", "⚙️" to "المزيد")
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -128,7 +138,11 @@ fun OwnerShell(
                 0 -> DashboardTab(s, book, month, { month = it })
                 1 -> SubscribersTab(book, dao, scope)
                 2 -> DuesTab(book, month, { month = it }, dao, scope)
-                else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout, syncSlot = { SyncCard(sync) })
+                3 -> FinanceTab(book, month, { month = it }, dao, scope)
+                else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout, syncSlot = {
+                    SyncCard(sync)
+                    RecycleButton(book, dao, scope)
+                })
             }
         }
     }
@@ -193,6 +207,13 @@ fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Un
             }
         }
         item { StatCard("المتبقي", money(b.totalLeft), Modifier.fillMaxWidth(), accent = true) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard("المصروفات", money(b.totalExpenses), Modifier.weight(1f))
+                StatCard("الصافي", money(b.net), Modifier.weight(1f), accent = true)
+            }
+        }
+        item { StatCard("رصيد المحفظة", money(b.walletBalance), Modifier.fillMaxWidth()) }
         item {
             val ratio = if (b.totalDue > 0) (b.totalPaid.toFloat() / b.totalDue).coerceIn(0f, 1f) else 0f
             Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -450,5 +471,192 @@ fun PaymentDialog(s: SubscriberE, left: Long, onClose: () -> Unit, onSave: (Long
             }) { Text("تسجيل") }
         },
         dismissButton = { TextButton(onClose) { Text("إلغاء") } }
+    )
+}
+
+
+// ---------- finance: expenses and wallet ----------
+
+private val Kinds = listOf("fuel" to "كاز", "maintenance" to "صيانة", "expense" to "مصروفات", "salary" to "رواتب", "other" to "أخرى")
+private fun kindLabel(k: String) = Kinds.firstOrNull { it.first == k }?.second ?: k
+
+@Composable
+fun FinanceTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+    var section by remember { mutableStateOf(0) }
+    Screen2("المالية") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("المصروفات", "المحفظة").forEachIndexed { i, t ->
+                if (section == i) Button({ section = i }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text(t) }
+                else OutlinedButton({ section = i }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text(t) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (section == 0) ResourcesSection(b, month, onMonth, dao, scope) else WalletSection(b, dao, scope)
+    }
+}
+
+@Composable
+fun ResourcesSection(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+    var adding by remember { mutableStateOf(false) }
+    val list = b.res.filter { it.month == month }
+    MonthBar(month, onMonth)
+    Text("إجمالي المصروفات: ${money(list.sumOf { it.amount })}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+    val byKind = Kinds.map { (k, l) -> l to list.filter { it.kind == k }.sumOf { it.amount } }.filter { it.second > 0 }
+    if (byKind.isNotEmpty()) Text(byKind.joinToString(" • ") { "${it.first}: ${money(it.second)}" }, fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(6.dp))
+    Button({ adding = true }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("+ إضافة مصروف") }
+    Spacer(Modifier.height(8.dp))
+    if (list.isEmpty()) Text("لا توجد مصروفات في هذا الشهر", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(list, key = { it.id }) { r ->
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${kindLabel(r.kind)} • ${money(r.amount)}", fontWeight = FontWeight.Bold)
+                        if (r.note.isNotBlank()) Text(r.note, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton({ scope.launch { dao.deleteResource(r.id, System.currentTimeMillis()) } }) {
+                        Text("حذف", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+    if (adding) AmountDialog("مصروف جديد", kinds = Kinds, onClose = { adding = false }) { kind, amount, note ->
+        scope.launch {
+            val now = System.currentTimeMillis()
+            dao.put(ResourceE(newId(), kind, amount, month, note, now, now, null, true))
+        }
+        adding = false
+    }
+}
+
+@Composable
+fun WalletSection(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+    var dialog by remember { mutableStateOf<String?>(null) }
+    StatCard("رصيد المحفظة", money(b.walletBalance), Modifier.fillMaxWidth(), accent = true)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button({ dialog = "deposit" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("+ إيداع") }
+        OutlinedButton({ dialog = "withdraw" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("سحب") }
+    }
+    Spacer(Modifier.height(8.dp))
+    if (b.wallet.isEmpty()) Text("لا توجد حركات بعد", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(b.wallet, key = { it.id }) { w ->
+            val dep = w.kind == "deposit"
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text((if (dep) "إيداع " else "سحب ") + money(w.amount), fontWeight = FontWeight.Bold,
+                            color = if (dep) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        Text(java.text.SimpleDateFormat("yyyy/MM/dd", Locale.US).format(w.createdAt) +
+                            if (w.note.isNotBlank()) " • ${w.note}" else "", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton({ scope.launch { dao.deleteWallet(w.id, System.currentTimeMillis()) } }) {
+                        Text("حذف", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+    dialog?.let { kind ->
+        AmountDialog(if (kind == "deposit") "إيداع في المحفظة" else "سحب من المحفظة", kinds = null, onClose = { dialog = null },
+            maxAmount = if (kind == "withdraw") b.walletBalance else null) { _, amount, note ->
+            scope.launch {
+                val now = System.currentTimeMillis()
+                dao.put(WalletE(newId(), kind, amount, note, now, now, null, true))
+            }
+            dialog = null
+        }
+    }
+}
+
+/** Amount form used for expenses (with a kind picker) and wallet moves (without). */
+@Composable
+fun AmountDialog(
+    title: String, kinds: List<Pair<String, String>>?, onClose: () -> Unit,
+    maxAmount: Long? = null, onSave: (String, Long, String) -> Unit
+) {
+    var kind by remember { mutableStateOf(kinds?.firstOrNull()?.first ?: "") }
+    var amount by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (kinds != null) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    kinds.forEach { (k, l) ->
+                        if (k == kind) Button({ kind = k }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(l, fontSize = 13.sp) }
+                        else OutlinedButton({ kind = k }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(l, fontSize = 13.sp) }
+                    }
+                }
+                OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() }.take(10) }, label = { Text("المبلغ") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                OutlinedTextField(note, { note = it }, label = { Text("ملاحظة (اختياري)") }, modifier = Modifier.fillMaxWidth())
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            }
+        },
+        confirmButton = {
+            TextButton({
+                val a = amount.toLongOrNull()
+                when {
+                    a == null || a <= 0 -> err = "اكتب مبلغاً صحيحاً"
+                    maxAmount != null && a > maxAmount -> err = "الرصيد غير كافٍ"
+                    else -> onSave(kind, a, note.trim())
+                }
+            }) { Text("حفظ") }
+        },
+        dismissButton = { TextButton(onClose) { Text("إلغاء") } }
+    )
+}
+
+// ---------- recycle bin ----------
+
+@Composable
+fun RecycleButton(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton({ open = true }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("سلة المحذوفات") }
+    if (open) RecycleDialog(b, dao, scope) { open = false }
+}
+
+@Composable
+fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, onClose: () -> Unit) {
+    val subs by dao.deletedSubscribers().collectAsState(initial = emptyList())
+    val pays by dao.deletedPayments().collectAsState(initial = emptyList())
+    val res by dao.deletedResources().collectAsState(initial = emptyList())
+    val wal by dao.deletedWallet().collectAsState(initial = emptyList())
+    val names = b.subs.associate { it.id to it.name } + subs.associate { it.id to it.name }
+    val rows = buildList<Triple<String, String, suspend () -> Unit>> {
+        subs.forEach { x -> add(Triple("مشترك: ${x.name}", "", { dao.restoreSubscriber(x.id, System.currentTimeMillis()) })) }
+        pays.forEach { x -> add(Triple("دفعة ${money(x.amount)}", names[x.subscriberId] ?: "", { dao.restorePayment(x.id, System.currentTimeMillis()) })) }
+        res.forEach { x -> add(Triple("مصروف ${kindLabel(x.kind)} ${money(x.amount)}", x.note, { dao.restoreResource(x.id, System.currentTimeMillis()) })) }
+        wal.forEach { x -> add(Triple((if (x.kind == "deposit") "إيداع " else "سحب ") + money(x.amount), x.note, { dao.restoreWallet(x.id, System.currentTimeMillis()) })) }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("سلة المحذوفات") },
+        text = {
+            if (rows.isEmpty()) Text("السلة فارغة")
+            else LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(rows) { (title, sub, restore) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            if (sub.isNotBlank()) Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton({ scope.launch { restore() } }) { Text("استعادة") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text("إغلاق") } }
     )
 }

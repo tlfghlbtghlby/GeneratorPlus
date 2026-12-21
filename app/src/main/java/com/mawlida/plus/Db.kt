@@ -34,6 +34,22 @@ data class PaymentE(
     @ColumnInfo(defaultValue = "0") val attempts: Int = 0
 )
 
+@Entity(tableName = "resources")
+data class ResourceE(
+    @PrimaryKey val id: String, val kind: String, val amount: Long, val month: String, val note: String,
+    val createdAt: Long, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
+    @ColumnInfo(defaultValue = "0") val pushed: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0
+)
+
+@Entity(tableName = "wallet_entries")
+data class WalletE(
+    @PrimaryKey val id: String, val kind: String, val amount: Long, val note: String,
+    val createdAt: Long, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
+    @ColumnInfo(defaultValue = "0") val pushed: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0
+)
+
 @Dao
 interface AppDao {
     @Query("SELECT * FROM sub_types WHERE deletedAt IS NULL ORDER BY name")
@@ -59,7 +75,7 @@ interface AppDao {
     suspend fun deletePayment(id: String, t: Long)
 
     // ---- sync (outbox) ----
-    @Query("SELECT (SELECT COUNT(*) FROM sub_types WHERE dirty=1) + (SELECT COUNT(*) FROM subscribers WHERE dirty=1) + (SELECT COUNT(*) FROM payments WHERE dirty=1)")
+    @Query("SELECT (SELECT COUNT(*) FROM sub_types WHERE dirty=1) + (SELECT COUNT(*) FROM subscribers WHERE dirty=1) + (SELECT COUNT(*) FROM payments WHERE dirty=1) + (SELECT COUNT(*) FROM resources WHERE dirty=1) + (SELECT COUNT(*) FROM wallet_entries WHERE dirty=1)")
     fun dirtyCount(): Flow<Int>
     @Query("UPDATE sub_types SET attempts=0 WHERE dirty=1") suspend fun resetTypeAttempts()
     @Query("UPDATE subscribers SET attempts=0 WHERE dirty=1") suspend fun resetSubAttempts()
@@ -82,10 +98,41 @@ interface AppDao {
     @Query("SELECT * FROM sub_types WHERE id=:id") suspend fun getType(id: String): SubTypeE?
     @Query("SELECT * FROM subscribers WHERE id=:id") suspend fun getSub(id: String): SubscriberE?
     @Query("SELECT * FROM payments WHERE id=:id") suspend fun getPay(id: String): PaymentE?
+    // ---- resources (expenses) ----
+    @Query("SELECT * FROM resources WHERE deletedAt IS NULL ORDER BY createdAt DESC") fun resources(): Flow<List<ResourceE>>
+    @Query("SELECT * FROM resources WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedResources(): Flow<List<ResourceE>>
+    @Upsert suspend fun put(r: ResourceE)
+    @Query("UPDATE resources SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteResource(id: String, t: Long)
+    @Query("UPDATE resources SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreResource(id: String, t: Long)
+    @Query("UPDATE resources SET attempts=0 WHERE dirty=1") suspend fun resetResAttempts()
+    @Query("SELECT * FROM resources WHERE dirty=1 AND attempts<:max") suspend fun dirtyRes(max: Int): List<ResourceE>
+    @Query("UPDATE resources SET pushed=1, attempts=0 WHERE id=:id") suspend fun resPushed(id: String)
+    @Query("UPDATE resources SET dirty=0 WHERE id=:id AND updatedAt=:v") suspend fun resClean(id: String, v: Long)
+    @Query("UPDATE resources SET attempts=attempts+1 WHERE id=:id") suspend fun resFail(id: String)
+    @Query("SELECT * FROM resources WHERE id=:id") suspend fun getRes(id: String): ResourceE?
+
+    // ---- wallet ----
+    @Query("SELECT * FROM wallet_entries WHERE deletedAt IS NULL ORDER BY createdAt DESC") fun wallet(): Flow<List<WalletE>>
+    @Query("SELECT * FROM wallet_entries WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedWallet(): Flow<List<WalletE>>
+    @Upsert suspend fun put(w: WalletE)
+    @Query("UPDATE wallet_entries SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteWallet(id: String, t: Long)
+    @Query("UPDATE wallet_entries SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreWallet(id: String, t: Long)
+    @Query("UPDATE wallet_entries SET attempts=0 WHERE dirty=1") suspend fun resetWalAttempts()
+    @Query("SELECT * FROM wallet_entries WHERE dirty=1 AND attempts<:max") suspend fun dirtyWal(max: Int): List<WalletE>
+    @Query("UPDATE wallet_entries SET pushed=1, attempts=0 WHERE id=:id") suspend fun walPushed(id: String)
+    @Query("UPDATE wallet_entries SET dirty=0 WHERE id=:id AND updatedAt=:v") suspend fun walClean(id: String, v: Long)
+    @Query("UPDATE wallet_entries SET attempts=attempts+1 WHERE id=:id") suspend fun walFail(id: String)
+    @Query("SELECT * FROM wallet_entries WHERE id=:id") suspend fun getWal(id: String): WalletE?
+
+    // ---- recycle bin ----
+    @Query("SELECT * FROM subscribers WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedSubscribers(): Flow<List<SubscriberE>>
+    @Query("SELECT * FROM payments WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedPayments(): Flow<List<PaymentE>>
+    @Query("UPDATE subscribers SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreSubscriber(id: String, t: Long)
+    @Query("UPDATE payments SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restorePayment(id: String, t: Long)
 }
 
 
-@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class], version = 2, exportSchema = false)
+@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class], version = 3, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -93,7 +140,14 @@ abstract class AppDb : RoomDatabase() {
         // One database file per account, so two accounts on one phone never mix data.
         fun open(ctx: Context, userId: String): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "gp_$userId.db")
-                .addMigrations(M1_2).build()
+                .addMigrations(M1_2, M2_3).build()
+
+        private val M2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `resources` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `amount` INTEGER NOT NULL, `month` TEXT NOT NULL, `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `dirty` INTEGER NOT NULL, `pushed` INTEGER NOT NULL DEFAULT 0, `attempts` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `wallet_entries` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `amount` INTEGER NOT NULL, `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `dirty` INTEGER NOT NULL, `pushed` INTEGER NOT NULL DEFAULT 0, `attempts` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))")
+            }
+        }
 
         private val M1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -47,8 +47,9 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
         if (api.userId == null || !mutex.tryLock()) return
         try {
             state.value = SyncState(true, state.value.lastOk, "")
-            if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts() }
+            if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts() }
             push()
+            pushMore()
             pull()
             val now = System.currentTimeMillis()
             prefs.edit().putLong("lastOk", now).apply()
@@ -88,9 +89,26 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
                 .put("subscriber_id", p.subscriberId).put("amount", p.amount).put("month", p.month + "-01")
                 .put("note", p.note).put("paid_at", iso(p.createdAt)))
             // A payment's amount can never be edited; only its deletion mark changes.
-            if (p.deletedAt != null) api.patchRow("payments", p.id, JSONObject().put("deleted_at", iso(p.deletedAt)))
+            if (p.pushed || p.deletedAt != null) api.patchRow("payments", p.id, JSONObject().put("deleted_at", isoOrNull(p.deletedAt)))
             dao.payPushed(p.id); dao.payClean(p.id, p.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.payFail(p.id) }
+    }
+
+    private suspend fun pushMore() {
+        val owner = api.userId ?: return
+        for (r in dao.dirtyRes(MAX_TRIES)) try {
+            if (!r.pushed) api.insertRow("resources", JSONObject().put("id", r.id).put("owner_id", owner)
+                .put("kind", r.kind).put("amount", r.amount).put("month", r.month + "-01").put("note", r.note))
+            if (r.pushed || r.deletedAt != null) api.patchRow("resources", r.id, JSONObject().put("deleted_at", isoOrNull(r.deletedAt)))
+            dao.resPushed(r.id); dao.resClean(r.id, r.updatedAt)
+        } catch (e: ApiException) { if (offline(e)) throw e; dao.resFail(r.id) }
+
+        for (w in dao.dirtyWal(MAX_TRIES)) try {
+            if (!w.pushed) api.insertRow("wallet_entries", JSONObject().put("id", w.id).put("owner_id", owner)
+                .put("kind", w.kind).put("amount", w.amount).put("note", w.note))
+            if (w.pushed || w.deletedAt != null) api.patchRow("wallet_entries", w.id, JSONObject().put("deleted_at", isoOrNull(w.deletedAt)))
+            dao.walPushed(w.id); dao.walClean(w.id, w.updatedAt)
+        } catch (e: ApiException) { if (offline(e)) throw e; dao.walFail(w.id) }
     }
 
     private suspend fun pullTable(table: String, apply: suspend (JSONObject) -> Unit) {
@@ -136,6 +154,20 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
             if (dao.getPay(id)?.dirty == true) return@pullTable
             dao.put(PaymentE(id, o.getString("subscriber_id"), o.optDouble("amount", 0.0).toLong(),
                 o.getString("month").take(7), o.optString("note", ""),
+                api.parseServerTime(o.getString("created_at")), api.parseServerTime(o.getString("updated_at")),
+                del(o), false, true, 0))
+        }
+        pullTable("resources") { o ->
+            val id = o.getString("id")
+            if (dao.getRes(id)?.dirty == true) return@pullTable
+            dao.put(ResourceE(id, o.getString("kind"), o.optDouble("amount", 0.0).toLong(), o.getString("month").take(7),
+                o.optString("note", ""), api.parseServerTime(o.getString("created_at")),
+                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+        }
+        pullTable("wallet_entries") { o ->
+            val id = o.getString("id")
+            if (dao.getWal(id)?.dirty == true) return@pullTable
+            dao.put(WalletE(id, o.getString("kind"), o.optDouble("amount", 0.0).toLong(), o.optString("note", ""),
                 api.parseServerTime(o.getString("created_at")), api.parseServerTime(o.getString("updated_at")),
                 del(o), false, true, 0))
         }
