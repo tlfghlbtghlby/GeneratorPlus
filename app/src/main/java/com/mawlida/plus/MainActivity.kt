@@ -406,7 +406,7 @@ fun LockedScreen(settings: RemoteSettings, onRetry: () -> Unit, onLogout: () -> 
 @Composable
 fun HomeScreen(
     api: Api, s: Screen.Home, mode: ThemeMode, onMode: (ThemeMode) -> Unit,
-    onRefresh: () -> Unit, onLogout: () -> Unit
+    onRefresh: () -> Unit, onLogout: () -> Unit, syncSlot: @Composable () -> Unit = {}
 ) {
     val name = s.profile?.generatorName?.ifBlank { "مولدتي" } ?: "مولدتي"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -447,6 +447,7 @@ fun HomeScreen(
             }
             val homeScope = rememberCoroutineScope()
             if (showNotes) NotesDialog(api, notes, homeScope, onUpdate = { notes = it }) { showNotes = false }
+            syncSlot()
 
             Text("المظهر", fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

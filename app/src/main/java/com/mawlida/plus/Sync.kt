@@ -1,0 +1,167 @@
+package com.mawlida.plus
+
+import android.content.Context
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+class SyncState(val running: Boolean = false, val lastOk: Long = 0, val error: String = "")
+
+/**
+ * Local-first sync: every local change is saved on the phone first, marked "dirty", then sent in the
+ * background. Changes made elsewhere are fetched by "updated_at" with a small overlap. Rows that keep
+ * failing are skipped after a few tries; the "sync now" button gives them another chance.
+ */
+class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
+    private val prefs = ctx.getSharedPreferences("sync_${api.userId}", Context.MODE_PRIVATE)
+    private val mutex = Mutex()
+    val state = MutableStateFlow(SyncState(lastOk = prefs.getLong("lastOk", 0)))
+
+    private companion object {
+        const val MAX_TRIES = 5
+        const val OVERLAP_MS = 120_000L
+        const val PAGE = 500
+    }
+
+    private fun iso(ms: Long): String {
+        val f = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        f.timeZone = TimeZone.getTimeZone("UTC")
+        return f.format(ms)
+    }
+
+    private fun isoOrNull(ms: Long?): Any = if (ms == null) JSONObject.NULL else iso(ms)
+
+    suspend fun run(force: Boolean = false) {
+        if (api.userId == null || !mutex.tryLock()) return
+        try {
+            state.value = SyncState(true, state.value.lastOk, "")
+            if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts() }
+            push()
+            pull()
+            val now = System.currentTimeMillis()
+            prefs.edit().putLong("lastOk", now).apply()
+            state.value = SyncState(false, now, "")
+        } catch (e: ApiException) {
+            state.value = SyncState(false, state.value.lastOk, e.message ?: "تعذرت المزامنة")
+        } catch (e: Exception) {
+            state.value = SyncState(false, state.value.lastOk, "تعذرت المزامنة، سنعيد المحاولة تلقائياً")
+        } finally { mutex.unlock() }
+    }
+
+    /** Offline means stop and wait; any other refusal only counts against that one row. */
+    private fun offline(e: ApiException) = e.message?.startsWith("تعذر الاتصال") == true
+
+    private suspend fun push() {
+        val owner = api.userId ?: return
+        for (t in dao.dirtyTypes(MAX_TRIES)) try {
+            if (!t.pushed) api.insertRow("sub_types", JSONObject().put("id", t.id).put("owner_id", owner)
+                .put("name", t.name).put("amp_price", t.ampPrice))
+            api.patchRow("sub_types", t.id, JSONObject().put("name", t.name).put("amp_price", t.ampPrice)
+                .put("deleted_at", isoOrNull(t.deletedAt)))
+            dao.typePushed(t.id); dao.typeClean(t.id, t.updatedAt)
+        } catch (e: ApiException) { if (offline(e)) throw e; dao.typeFail(t.id) }
+
+        for (s in dao.dirtySubs(MAX_TRIES)) try {
+            val mutable = JSONObject().put("name", s.name).put("phone", s.phone).put("amps", s.amps)
+                .put("serial", s.serial).put("notes", s.note)
+                .put("sub_type_id", if (s.typeId.isEmpty()) JSONObject.NULL else s.typeId)
+                .put("deleted_at", isoOrNull(s.deletedAt))
+            if (!s.pushed) api.insertRow("subscribers", JSONObject(mutable.toString()).put("id", s.id).put("owner_id", owner))
+            api.patchRow("subscribers", s.id, mutable)
+            dao.subPushed(s.id); dao.subClean(s.id, s.updatedAt)
+        } catch (e: ApiException) { if (offline(e)) throw e; dao.subFail(s.id) }
+
+        for (p in dao.dirtyPays(MAX_TRIES)) try {
+            if (!p.pushed) api.insertRow("payments", JSONObject().put("id", p.id).put("owner_id", owner)
+                .put("subscriber_id", p.subscriberId).put("amount", p.amount).put("month", p.month + "-01")
+                .put("note", p.note).put("paid_at", iso(p.createdAt)))
+            // A payment's amount can never be edited; only its deletion mark changes.
+            if (p.deletedAt != null) api.patchRow("payments", p.id, JSONObject().put("deleted_at", iso(p.deletedAt)))
+            dao.payPushed(p.id); dao.payClean(p.id, p.updatedAt)
+        } catch (e: ApiException) { if (offline(e)) throw e; dao.payFail(p.id) }
+    }
+
+    private suspend fun pullTable(table: String, apply: suspend (JSONObject) -> Unit) {
+        val key = "cursor_$table"
+        val cur = prefs.getString(key, null)
+        val since = cur?.let { iso(api.parseServerTime(it) - OVERLAP_MS) }
+        var offset = 0
+        var newest = cur
+        while (true) {
+            val page = api.pull(table, since, offset, PAGE)
+            for (i in 0 until page.length()) {
+                val o = page.getJSONObject(i)
+                apply(o)
+                val ts = o.getString("updated_at")
+                if (newest == null || ts > newest) newest = ts
+            }
+            if (page.length() < PAGE) break
+            offset += PAGE
+        }
+        if (newest != null) prefs.edit().putString(key, newest).apply()
+    }
+
+    private fun del(o: JSONObject): Long? = if (o.isNull("deleted_at")) null else api.parseServerTime(o.getString("deleted_at"))
+
+    private suspend fun pull() {
+        pullTable("sub_types") { o ->
+            val id = o.getString("id")
+            if (dao.getType(id)?.dirty == true) return@pullTable
+            dao.put(SubTypeE(id, o.getString("name"), o.optDouble("amp_price", 0.0).toLong(),
+                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+        }
+        pullTable("subscribers") { o ->
+            val id = o.getString("id")
+            if (dao.getSub(id)?.dirty == true) return@pullTable
+            dao.put(SubscriberE(id, o.optInt("serial", 0), o.getString("name"), o.optString("phone", ""),
+                Math.round(o.optDouble("amps", 0.0)).toInt(),
+                if (o.isNull("sub_type_id")) "" else o.getString("sub_type_id"),
+                o.optString("notes", ""), api.parseServerTime(o.getString("created_at")),
+                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+        }
+        pullTable("payments") { o ->
+            val id = o.getString("id")
+            if (dao.getPay(id)?.dirty == true) return@pullTable
+            dao.put(PaymentE(id, o.getString("subscriber_id"), o.optDouble("amount", 0.0).toLong(),
+                o.getString("month").take(7), o.optString("note", ""),
+                api.parseServerTime(o.getString("created_at")), api.parseServerTime(o.getString("updated_at")),
+                del(o), false, true, 0))
+        }
+    }
+}
+
+@Composable
+fun SyncCard(sync: SyncEngine) {
+    val st by sync.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("المزامنة", fontWeight = FontWeight.Bold)
+            val last = if (st.lastOk == 0L) "لم تتم بعد" else {
+                val m = ((System.currentTimeMillis() - st.lastOk) / 60000).toInt()
+                if (m < 1) "الآن" else if (m < 60) "منذ $m دقيقة" else "منذ ${m / 60} ساعة"
+            }
+            Text("آخر مزامنة: $last", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (st.error.isNotEmpty()) Text(st.error, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+            Text("بياناتك تُحفظ على الهاتف أولاً وتُرسل تلقائياً عند توفر الإنترنت.", fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button({ scope.launch { sync.run(force = true) } }, Modifier.fillMaxWidth(), enabled = !st.running,
+                shape = RoundedCornerShape(14.dp)) {
+                if (st.running) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                else Text("مزامنة الآن")
+            }
+        }
+    }
+}

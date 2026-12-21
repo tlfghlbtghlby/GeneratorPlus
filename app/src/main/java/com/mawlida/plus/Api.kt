@@ -52,11 +52,12 @@ class Api(ctx: Context) {
     var email: String = ""
 
     private suspend fun raw(
-        method: String, url: String, body: String? = null, auth: Boolean = true
+        method: String, url: String, body: String? = null, auth: Boolean = true, prefer: String? = null
     ): Pair<Int, String> = withContext(Dispatchers.IO) {
         val b = Request.Builder().url(url)
             .header("apikey", SUPABASE_KEY)
             .header("Authorization", "Bearer " + (if (auth) token ?: SUPABASE_KEY else SUPABASE_KEY))
+        if (prefer != null) b.header("Prefer", prefer)
         val rb = when {
             body != null -> body.toRequestBody(json)
             method == "GET" || method == "DELETE" -> null
@@ -71,11 +72,11 @@ class Api(ctx: Context) {
     }
 
     private suspend fun call(
-        method: String, url: String, body: String? = null, auth: Boolean = true
+        method: String, url: String, body: String? = null, auth: Boolean = true, prefer: String? = null
     ): String {
-        var (code, text) = raw(method, url, body, auth)
+        var (code, text) = raw(method, url, body, auth, prefer)
         if (code == 401 && auth && refreshToken() != null && refresh()) {
-            val again = raw(method, url, body, auth)
+            val again = raw(method, url, body, auth, prefer)
             code = again.first; text = again.second
         }
         if (code !in 200..299) throw ApiException(errText(text))
@@ -158,6 +159,25 @@ class Api(ctx: Context) {
     suspend fun signOutOthers() {
         call("POST", "$SUPABASE_URL/auth/v1/logout?scope=others", "{}")
     }
+
+    // ----- sync helpers (generic table access under the signed-in user's own permissions) -----
+
+    /** One page of rows changed since [since] (server timestamp text), oldest first. */
+    suspend fun pull(table: String, since: String?, offset: Int, limit: Int): JSONArray {
+        val f = if (since == null) "" else "&updated_at=gte." + java.net.URLEncoder.encode(since, "UTF-8")
+        return JSONArray(call("GET", rest("$table?select=*$f&order=updated_at.asc,id.asc&limit=$limit&offset=$offset")))
+    }
+
+    /** Creates a row; if it already exists nothing changes (safe to repeat after a lost reply). */
+    suspend fun insertRow(table: String, row: JSONObject) {
+        call("POST", rest(table), row.toString(), prefer = "resolution=ignore-duplicates,return=minimal")
+    }
+
+    suspend fun patchRow(table: String, id: String, fields: JSONObject) {
+        call("PATCH", rest("$table?id=eq.$id"), fields.toString(), prefer = "return=minimal")
+    }
+
+    fun parseServerTime(s: String): Long = parseTime(s)
 
     /** Permanently deletes this account and all its data. */
     suspend fun deleteMyAccount() {

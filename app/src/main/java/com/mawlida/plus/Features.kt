@@ -87,11 +87,29 @@ fun OwnerShell(
     var tab by remember { mutableStateOf(0) }
     val book = remember(types, subs, pays, month) { Book(types, subs, pays, month) }
 
-    LaunchedEffect(Unit) {
-        if (dao.typeCount() == 0) {
+    val sync = remember(db) { SyncEngine(api, dao, ctx) }
+    val dirty by dao.dirtyCount().collectAsState(initial = 0)
+
+    // First sync, then the default subscription types (only if the account truly has none),
+    // then a periodic sync while the app is open.
+    LaunchedEffect(sync) {
+        sync.run()
+        if (sync.state.value.lastOk > 0 && dao.typeCount() == 0) {
             val now = System.currentTimeMillis()
             listOf("عادي", "ذهبي", "تجاري").forEach { dao.put(SubTypeE(newId(), it, 0, now, null, true)) }
         }
+        while (true) { kotlinx.coroutines.delay(300_000); sync.run() }
+    }
+    // Any local change is sent shortly after it is saved.
+    LaunchedEffect(dirty) { if (dirty > 0) { kotlinx.coroutines.delay(800); sync.run() } }
+    // Coming back online triggers a sync.
+    DisposableEffect(sync) {
+        val cm = ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) { scope.launch { sync.run() } }
+        }
+        try { cm.registerDefaultNetworkCallback(cb) } catch (e: Exception) { }
+        onDispose { try { cm.unregisterNetworkCallback(cb) } catch (e: Exception) { } }
     }
 
     val items = listOf("🏠" to "الرئيسية", "👥" to "المشتركون", "💰" to "المستحقات", "⚙️" to "المزيد")
@@ -110,7 +128,7 @@ fun OwnerShell(
                 0 -> DashboardTab(s, book, month, { month = it })
                 1 -> SubscribersTab(book, dao, scope)
                 2 -> DuesTab(book, month, { month = it }, dao, scope)
-                else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout)
+                else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout, syncSlot = { SyncCard(sync) })
             }
         }
     }
@@ -250,7 +268,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
             onDelete = { scope.launch { dao.deleteSubscriber(cur.id, System.currentTimeMillis()) }; editing = null }
         ) { name, phone, amps, typeId, note ->
             scope.launch { dao.put(cur.copy(name = name, phone = phone, amps = amps, typeId = typeId, note = note,
-                updatedAt = System.currentTimeMillis(), dirty = true)) }
+                updatedAt = System.currentTimeMillis(), dirty = true, attempts = 0)) }
             editing = null
         }
     }
@@ -329,7 +347,7 @@ fun TypesDialog(types: List<SubTypeE>, dao: AppDao, scope: kotlinx.coroutines.Co
                     var price by remember(t.id) { mutableStateOf(if (t.ampPrice == 0L) "" else t.ampPrice.toString()) }
                     OutlinedTextField(price, {
                         price = it.filter { c -> c.isDigit() }.take(9)
-                        scope.launch { dao.put(t.copy(ampPrice = price.toLongOrNull() ?: 0L, updatedAt = System.currentTimeMillis(), dirty = true)) }
+                        scope.launch { dao.put(t.copy(ampPrice = price.toLongOrNull() ?: 0L, updatedAt = System.currentTimeMillis(), dirty = true, attempts = 0)) }
                     }, label = { Text(t.name) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 }
