@@ -142,7 +142,7 @@ fun OwnerShell(
                 else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout, syncSlot = {
                     SyncCard(sync)
                     RecycleButton(book, dao, scope)
-                    ToolsSection(book)
+                    ToolsSection(book, api, dao, scope)
                 })
             }
         }
@@ -241,6 +241,7 @@ fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Un
 
 @Composable
 fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+    val ctxA = androidx.compose.ui.platform.LocalContext.current
     var q by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<SubscriberE?>(null) }
     var adding by remember { mutableStateOf(false) }
@@ -287,7 +288,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
     }
     editing?.let { cur ->
         SubscriberDialog(cur, b.types, onClose = { editing = null },
-            onDelete = { scope.launch { dao.deleteSubscriber(cur.id, System.currentTimeMillis()) }; editing = null }
+            onDelete = { guard(ctxA, "حذف مشترك") { scope.launch { dao.deleteSubscriber(cur.id, System.currentTimeMillis()) }; ActLog.add(ctxA, "حذف مشترك: ${cur.name}") }; editing = null }
         ) { name, phone, amps, typeId, note ->
             scope.launch { dao.put(cur.copy(name = name, phone = phone, amps = amps, typeId = typeId, note = note,
                 updatedAt = System.currentTimeMillis(), dirty = true, attempts = 0)) }
@@ -427,7 +428,10 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
                             Text(byId[p.subscriberId]?.name ?: "مشترك محذوف", fontWeight = FontWeight.Bold)
                             Text(money(p.amount) + if (p.note.isNotBlank()) " • ${p.note}" else "", fontSize = 13.sp)
                         }
-                        TextButton({ scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) } }) {
+                        TextButton({ scope.launch {
+                            val r = printText(ctx, receiptText(ctx, "مولدة بلس", byId[p.subscriberId]?.name ?: "", money(p.amount), monthLabel(month)))
+                            android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show() } }) { Text("طباعة") }
+                        TextButton({ guard(ctx, "حذف دفعة") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دفعة ${money(p.amount)}") } }) {
                             Text("حذف", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -440,7 +444,7 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
         PaymentDialog(s, b.left(s), onClose = { paying = null }) { amount, note ->
             scope.launch {
                 val now = System.currentTimeMillis()
-                dao.put(PaymentE(newId(), s.id, amount, month, note, now, now, null, true))
+                dao.put(PaymentE(newId(), s.id, amount, month, note, now, now, null, true)); ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name}")
             }
             paying = null
         }
@@ -498,6 +502,7 @@ fun FinanceTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, s
 
 @Composable
 fun ResourcesSection(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+    val ctxR = androidx.compose.ui.platform.LocalContext.current
     var adding by remember { mutableStateOf(false) }
     val list = b.res.filter { it.month == month }
     MonthBar(month, onMonth)
@@ -518,7 +523,7 @@ fun ResourcesSection(b: Book, month: String, onMonth: (String) -> Unit, dao: App
                         Text("${kindLabel(r.kind)} • ${money(r.amount)}", fontWeight = FontWeight.Bold)
                         if (r.note.isNotBlank()) Text(r.note, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TextButton({ scope.launch { dao.deleteResource(r.id, System.currentTimeMillis()) } }) {
+                    TextButton({ guard(ctxR, "حذف مصروف") { scope.launch { dao.deleteResource(r.id, System.currentTimeMillis()) }; ActLog.add(ctxR, "حذف مصروف ${money(r.amount)}") } }) {
                         Text("حذف", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -528,7 +533,7 @@ fun ResourcesSection(b: Book, month: String, onMonth: (String) -> Unit, dao: App
     if (adding) AmountDialog("مصروف جديد", kinds = Kinds, onClose = { adding = false }) { kind, amount, note ->
         scope.launch {
             val now = System.currentTimeMillis()
-            dao.put(ResourceE(newId(), kind, amount, month, note, now, now, null, true))
+            dao.put(ResourceE(newId(), kind, amount, month, note, now, now, null, true)); ActLog.add(ctxR, "إضافة مصروف ${money(amount)}")
         }
         adding = false
     }
@@ -536,6 +541,7 @@ fun ResourcesSection(b: Book, month: String, onMonth: (String) -> Unit, dao: App
 
 @Composable
 fun WalletSection(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+    val ctxR = androidx.compose.ui.platform.LocalContext.current
     var dialog by remember { mutableStateOf<String?>(null) }
     StatCard("رصيد المحفظة", money(b.walletBalance), Modifier.fillMaxWidth(), accent = true)
     Spacer(Modifier.height(8.dp))
@@ -558,7 +564,7 @@ fun WalletSection(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
                             if (w.note.isNotBlank()) " • ${w.note}" else "", fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TextButton({ scope.launch { dao.deleteWallet(w.id, System.currentTimeMillis()) } }) {
+                    TextButton({ guard(ctxR, "حذف حركة محفظة") { scope.launch { dao.deleteWallet(w.id, System.currentTimeMillis()) }; ActLog.add(ctxR, "حذف حركة محفظة ${money(w.amount)}") } }) {
                         Text("حذف", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -570,7 +576,7 @@ fun WalletSection(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
             maxAmount = if (kind == "withdraw") b.walletBalance else null) { _, amount, note ->
             scope.launch {
                 val now = System.currentTimeMillis()
-                dao.put(WalletE(newId(), kind, amount, note, now, now, null, true))
+                dao.put(WalletE(newId(), kind, amount, note, now, now, null, true)); ActLog.add(ctxR, (if (kind == "deposit") "إيداع " else "سحب ") + money(amount))
             }
             dialog = null
         }

@@ -124,6 +124,9 @@ interface AppDao {
     @Query("UPDATE wallet_entries SET attempts=attempts+1 WHERE id=:id") suspend fun walFail(id: String)
     @Query("SELECT * FROM wallet_entries WHERE id=:id") suspend fun getWal(id: String): WalletE?
 
+    @Query("SELECT id FROM sub_types UNION SELECT id FROM subscribers UNION SELECT id FROM payments UNION SELECT id FROM resources UNION SELECT id FROM wallet_entries")
+    suspend fun existingIdsList(): List<String>
+
     // ---- recycle bin ----
     @Query("SELECT * FROM subscribers WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedSubscribers(): Flow<List<SubscriberE>>
     @Query("SELECT * FROM payments WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedPayments(): Flow<List<PaymentE>>

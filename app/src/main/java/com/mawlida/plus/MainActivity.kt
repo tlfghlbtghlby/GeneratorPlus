@@ -77,7 +77,7 @@ val Governorates = listOf(
     "ديالى", "صلاح الدين", "النجف", "كربلاء", "بابل", "واسط", "ميسان", "المثنى", "القادسية", "حلبجة"
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val api = Api(applicationContext)
