@@ -32,13 +32,15 @@ private val LightScheme = lightColorScheme(
     error = Color(0xFFB3261E)
 )
 
+// Dark mode: black and gold.
 private val DarkScheme = darkColorScheme(
-    primary = Color(0xFF7DB8EC), onPrimary = Color(0xFF00243F),
-    secondary = Color(0xFFE6C75A), onSecondary = Color(0xFF241B00),
+    primary = Color(0xFFE6C75A), onPrimary = Color(0xFF1A1400),
+    secondary = Color(0xFFC9A227), onSecondary = Color(0xFF1A1400),
     tertiary = Color(0xFFE6C75A),
-    background = Color(0xFF0C141D), onBackground = Color(0xFFE3EAF2),
-    surface = Color(0xFF14202C), onSurface = Color(0xFFE3EAF2),
-    surfaceVariant = Color(0xFF223344), onSurfaceVariant = Color(0xFFB4C2D1),
+    background = Color(0xFF0A0A0A), onBackground = Color(0xFFF2EBD8),
+    surface = Color(0xFF151515), onSurface = Color(0xFFF2EBD8),
+    surfaceVariant = Color(0xFF242018), onSurfaceVariant = Color(0xFFC9BE9E),
+    outline = Color(0xFF6B5E2E),
     error = Color(0xFFF2B8B5)
 )
 

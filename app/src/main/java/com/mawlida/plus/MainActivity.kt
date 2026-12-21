@@ -9,6 +9,19 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -154,19 +167,18 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 
 @Composable
 fun BrandHeader(subtitle: String) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val colors = if (dark) listOf(Color(0xFF1C1708), Color(0xFF0A0A0A)) else listOf(BlueDeep, Blue)
+    val titleColor = if (dark) Gold else Color.White
     Column(
         Modifier.fillMaxWidth()
-            .background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(BlueDeep, Blue)),
-                RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
-            )
+            .background(Brush.verticalGradient(colors), RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
             .padding(horizontal = 24.dp, vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("مولدة بلس", color = androidx.compose.ui.graphics.Color.White,
-            fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text("مولدة بلس", color = titleColor, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
-        Text(subtitle, color = Gold, fontSize = 14.sp)
+        Text(subtitle, color = if (dark) Color(0xFFE6C75A) else Gold, fontSize = 14.sp)
     }
 }
 
@@ -175,6 +187,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
     var register by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var showPass by remember { mutableStateOf(false) }
     var ownerName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var generatorName by remember { mutableStateOf("") }
@@ -185,6 +198,10 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
     var error by remember { mutableStateOf(initialMessage) }
     var info by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+
+    // Back from "create account" returns to login instead of closing the app.
+    BackHandler(enabled = register) { register = false; error = ""; info = "" }
 
     fun validate(): String? = when {
         !email.contains("@") || email.length < 5 -> "اكتب بريداً إلكترونياً صحيحاً"
@@ -196,72 +213,125 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
         else -> null
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        BrandHeader(if (register) "إنشاء حساب جديد" else "تسجيل الدخول")
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (register) {
-                OutlinedTextField(ownerName, { ownerName = it }, Modifier.fillMaxWidth(),
-                    label = { Text("اسم صاحب المولدة") }, singleLine = true)
-                OutlinedTextField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' } },
-                    Modifier.fillMaxWidth(), label = { Text("رقم الهاتف") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-                OutlinedTextField(generatorName, { generatorName = it }, Modifier.fillMaxWidth(),
-                    label = { Text("اسم المولدة") }, singleLine = true)
-                Box {
-                    OutlinedButton({ menu = true }, Modifier.fillMaxWidth()) {
-                        Text(if (governorate.isEmpty()) "اختر المحافظة" else governorate)
+    fun submit() {
+        if (busy) return
+        val v = validate()
+        if (v != null) { error = v; info = ""; return }
+        focus.clearFocus()
+        busy = true; error = ""; info = ""
+        scope.launch {
+            try {
+                if (register) {
+                    val ready = api.signUp(email, password,
+                        Profile(ownerName.trim(), phone.trim(), generatorName.trim(), governorate, area.trim()))
+                    if (ready) onDone() else {
+                        info = "تم إنشاء حسابك. فعّل بريدك الإلكتروني ثم سجّل الدخول."
+                        register = false
                     }
-                    DropdownMenu(menu, { menu = false }) {
-                        Governorates.forEach { g ->
-                            DropdownMenuItem(text = { Text(g) }, onClick = { governorate = g; menu = false })
+                } else {
+                    api.login(email, password); onDone()
+                }
+            } catch (e: ApiException) { error = e.message ?: "حدث خطأ" }
+            busy = false
+        }
+    }
+
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accent = if (dark) Gold else Blue
+    val fieldShape = RoundedCornerShape(16.dp)
+    val next = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) })
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(
+        Brush.verticalGradient(
+            if (dark) listOf(Color(0xFF17130A), Color(0xFF0A0A0A), Color(0xFF0A0A0A))
+            else listOf(Color(0xFFE3EEF9), Color(0xFFF5F8FC), Color(0xFFF5F8FC))
+        )
+    )) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(min = maxHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                Modifier.size(84.dp).clip(CircleShape).background(
+                    Brush.linearGradient(
+                        if (dark) listOf(Color(0xFFF1D977), Color(0xFFB8901C)) else listOf(Blue, BlueDeep)
+                    )
+                ),
+                contentAlignment = Alignment.Center
+            ) { Text("⚡", fontSize = 40.sp, color = if (dark) Color(0xFF1A1400) else Color.White) }
+            Spacer(Modifier.height(16.dp))
+            Text("مولدة بلس", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
+            Spacer(Modifier.height(4.dp))
+            Text(if (register) "أنشئ حسابك وابدأ تجربتك المجانية" else "أهلاً بعودتك، سجّل دخولك للمتابعة",
+                fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(24.dp))
+
+            Card(
+                Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (dark) 0.dp else 6.dp)
+            ) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (register) {
+                        OutlinedTextField(ownerName, { ownerName = it }, Modifier.fillMaxWidth(), shape = fieldShape,
+                            label = { Text("اسم صاحب المولدة") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = next)
+                        OutlinedTextField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' } },
+                            Modifier.fillMaxWidth(), shape = fieldShape, label = { Text("رقم الهاتف") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                            keyboardActions = next)
+                        OutlinedTextField(generatorName, { generatorName = it }, Modifier.fillMaxWidth(), shape = fieldShape,
+                            label = { Text("اسم المولدة") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = next)
+                        Box {
+                            OutlinedButton({ menu = true }, Modifier.fillMaxWidth().height(56.dp), shape = fieldShape) {
+                                Text(if (governorate.isEmpty()) "اختر المحافظة" else governorate)
+                            }
+                            DropdownMenu(menu, { menu = false }) {
+                                Governorates.forEach { g ->
+                                    DropdownMenuItem(text = { Text(g) }, onClick = { governorate = g; menu = false })
+                                }
+                            }
                         }
+                        OutlinedTextField(area, { area = it }, Modifier.fillMaxWidth(), shape = fieldShape,
+                            label = { Text("المنطقة") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = next)
+                    }
+                    // Enter on the email field moves to the password field.
+                    OutlinedTextField(email, { email = it.trim() }, Modifier.fillMaxWidth(), shape = fieldShape,
+                        label = { Text("البريد الإلكتروني") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                        keyboardActions = next)
+                    // Enter on the password field submits the form.
+                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), shape = fieldShape,
+                        label = { Text("كلمة المرور") }, singleLine = true,
+                        visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = { TextButton({ showPass = !showPass }) { Text(if (showPass) "إخفاء" else "إظهار", fontSize = 12.sp) } },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submit() }))
+
+                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
+                    if (info.isNotEmpty()) Text(info, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+
+                    Button(
+                        onClick = { submit() },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary)
+                        else Text(if (register) "إنشاء الحساب" else "دخول", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                OutlinedTextField(area, { area = it }, Modifier.fillMaxWidth(),
-                    label = { Text("المنطقة") }, singleLine = true)
             }
-            OutlinedTextField(email, { email = it.trim() }, Modifier.fillMaxWidth(),
-                label = { Text("البريد الإلكتروني") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
-                label = { Text("كلمة المرور") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-
-            if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-            if (info.isNotEmpty()) Text(info, color = MaterialTheme.colorScheme.primary)
-
-            Button(
-                onClick = {
-                    val v = validate()
-                    if (v != null) { error = v; info = ""; return@Button }
-                    busy = true; error = ""; info = ""
-                    scope.launch {
-                        try {
-                            if (register) {
-                                val ready = api.signUp(email, password,
-                                    Profile(ownerName.trim(), phone.trim(), generatorName.trim(), governorate, area.trim()))
-                                if (ready) onDone() else {
-                                    info = "تم إنشاء حسابك. فعّل بريدك الإلكتروني ثم سجّل الدخول."
-                                    register = false
-                                }
-                            } else {
-                                api.login(email, password); onDone()
-                            }
-                        } catch (e: ApiException) { error = e.message ?: "حدث خطأ" }
-                        busy = false
-                    }
-                },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary)
-                else Text(if (register) "إنشاء الحساب" else "دخول", fontSize = 16.sp)
-            }
-            TextButton({ register = !register; error = ""; info = "" }, Modifier.fillMaxWidth()) {
-                Text(if (register) "لدي حساب، تسجيل الدخول" else "ليس لدي حساب، إنشاء حساب جديد (تجربة مجانية)")
+            Spacer(Modifier.height(12.dp))
+            TextButton({ register = !register; error = ""; info = "" }) {
+                Text(if (register) "لدي حساب، تسجيل الدخول" else "ليس لدي حساب؟ أنشئ حساباً جديداً (تجربة مجانية)",
+                    color = accent)
             }
         }
     }
