@@ -49,7 +49,7 @@ fun monthLabel(key: String): String = MonthNames[key.substring(5, 7).toInt() - 1
 
 private fun newId() = UUID.randomUUID().toString()
 
-private fun waLink(phone: String, text: String): String {
+fun waLink(phone: String, text: String): String {
     var d = phone.filter { it.isDigit() }
     if (d.startsWith("00")) d = d.drop(2) else if (d.startsWith("0")) d = "964" + d.drop(1)
     return "https://wa.me/$d?text=" + URLEncoder.encode(text, "UTF-8")
@@ -215,6 +215,7 @@ fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Un
             }
         }
         item { StatCard("رصيد المحفظة", money(b.walletBalance), Modifier.fillMaxWidth()) }
+        item { ReportsButton(b) }
         item {
             val ratio = if (b.totalDue > 0) (b.totalPaid.toFloat() / b.totalDue).coerceIn(0f, 1f) else 0f
             Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
