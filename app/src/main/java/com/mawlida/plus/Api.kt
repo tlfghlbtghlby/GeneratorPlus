@@ -106,7 +106,7 @@ class Api(ctx: Context) {
                 "هذا البريد مسجل مسبقاً"
             m.contains("Password should", true) || m.contains("weak", true) ->
                 "كلمة المرور ضعيفة، استخدم 8 أحرف أو أكثر"
-            m.contains("not confirmed", true) -> "فعّل بريدك الإلكتروني أولاً ثم سجّل الدخول"
+            m.contains("not confirmed", true) -> "تفقّد بريدك الإلكتروني (وصندوق الرسائل غير المرغوبة) واضغط على رابط التأكيد الذي وصلك، ثم سجّل الدخول"
             m.contains("banned", true) -> "هذا الحساب موقوف"
             m.contains("rate limit", true) || m.contains("too many", true) ->
                 "محاولات كثيرة، حاول بعد قليل"

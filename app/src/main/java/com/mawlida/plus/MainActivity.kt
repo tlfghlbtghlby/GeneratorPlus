@@ -225,7 +225,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                     val ready = api.signUp(email, password,
                         Profile(ownerName.trim(), phone.trim(), generatorName.trim(), governorate, area.trim()))
                     if (ready) onDone() else {
-                        info = "تم إنشاء حسابك. فعّل بريدك الإلكتروني ثم سجّل الدخول."
+                        info = "تم إنشاء حسابك. تفقّد بريدك الإلكتروني (وصندوق الرسائل غير المرغوبة) واضغط على رابط التأكيد الذي وصلك، ثم عُد وسجّل الدخول."
                         register = false
                     }
                 } else {
