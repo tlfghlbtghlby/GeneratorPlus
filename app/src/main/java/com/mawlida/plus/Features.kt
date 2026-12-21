@@ -142,6 +142,7 @@ fun OwnerShell(
                 else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout, syncSlot = {
                     SyncCard(sync)
                     RecycleButton(book, dao, scope)
+                    ToolsSection(book)
                 })
             }
         }
@@ -411,7 +412,7 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
                             Text("المتبقي ${money(b.left(s))}", fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
                         }
                         if (s.phone.isNotBlank()) TextButton({
-                            openLink(ctx, waLink(s.phone, "السلام عليكم ${s.name}، نذكّرك بأن المتبقي عليك ${money(b.left(s))} عن شهر ${monthLabel(month)}. شكراً لك."))
+                            openLink(ctx, waLink(s.phone, reminderText(ctx, s.name, money(b.left(s)), monthLabel(month))))
                         }) { Text("تذكير") }
                         Button({ paying = s }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("دفعة") }
                     }
