@@ -157,7 +157,7 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             onRetry = { scope.launch { screen = Screen.Loading; enter() } },
             onLogout = { scope.launch { signOut() } }
         )
-        is Screen.Home -> HomeScreen(
+        is Screen.Home -> OwnerShell(
             api, s, mode, onMode,
             onRefresh = { scope.launch { enter() } },
             onLogout = { scope.launch { signOut() } }
