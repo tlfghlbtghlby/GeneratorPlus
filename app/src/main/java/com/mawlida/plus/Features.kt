@@ -200,7 +200,7 @@ fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Un
 // ---------- subscribers ----------
 
 @Composable
-fun SubscribersTab(b: Book, dao: Dao, scope: kotlinx.coroutines.CoroutineScope) {
+fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
     var q by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<SubscriberE?>(null) }
     var adding by remember { mutableStateOf(false) }
@@ -317,7 +317,7 @@ fun SubscriberDialog(
 }
 
 @Composable
-fun TypesDialog(types: List<SubTypeE>, dao: Dao, scope: kotlinx.coroutines.CoroutineScope, onClose: () -> Unit) {
+fun TypesDialog(types: List<SubTypeE>, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, onClose: () -> Unit) {
     var newName by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onClose,
@@ -351,7 +351,7 @@ fun TypesDialog(types: List<SubTypeE>, dao: Dao, scope: kotlinx.coroutines.Corou
 // ---------- dues and payments ----------
 
 @Composable
-fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: Dao, scope: kotlinx.coroutines.CoroutineScope) {
+fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
     val ctx = LocalContext.current
     var paying by remember { mutableStateOf<SubscriberE?>(null) }
     val unpaid = b.active.filter { b.left(it) > 0 }.sortedByDescending { b.left(it) }

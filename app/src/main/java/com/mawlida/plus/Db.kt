@@ -27,7 +27,7 @@ data class PaymentE(
 )
 
 @Dao
-interface Dao {
+interface AppDao {
     @Query("SELECT * FROM sub_types WHERE deletedAt IS NULL ORDER BY name")
     fun types(): Flow<List<SubTypeE>>
     @Query("SELECT COUNT(*) FROM sub_types")
@@ -53,7 +53,7 @@ interface Dao {
 
 @Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class], version = 1, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
-    abstract fun dao(): Dao
+    abstract fun dao(): AppDao
 
     companion object {
         // One database file per account, so two accounts on one phone never mix data.
