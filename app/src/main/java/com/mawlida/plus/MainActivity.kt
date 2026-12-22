@@ -80,6 +80,12 @@ val Governorates = listOf(
 )
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
+    @Deprecated("file picker result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_BACKUP_CODE && resultCode == RESULT_OK) data?.data?.let { FilePick.cb?.invoke(it) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keep the reason of any crash so it can be shown on the next start (helps fix problems quickly).
