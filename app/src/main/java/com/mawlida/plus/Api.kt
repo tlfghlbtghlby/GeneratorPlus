@@ -127,7 +127,15 @@ class Api(ctx: Context) {
 
     suspend fun restore(): Boolean = refresh()
 
-    suspend fun login(email: String, password: String) {
+    /** [who] is an email address or a phone number. */
+    suspend fun login(who: String, password: String) {
+        if (!who.contains("@")) {
+            val (code, t) = raw("POST", "$SUPABASE_URL/functions/v1/login-by-phone",
+                JSONObject().put("phone", who.trim()).put("password", password).toString(), auth = false)
+            if (code !in 200..299) throw ApiException("الرقم أو كلمة المرور غير صحيحة")
+            save(JSONObject(t)); return
+        }
+        val email = who
         val r = call("POST", "$SUPABASE_URL/auth/v1/token?grant_type=password",
             JSONObject().put("email", email.trim()).put("password", password).toString(), auth = false)
         save(JSONObject(r))

@@ -232,7 +232,9 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
     BackHandler(enabled = register) { register = false; error = ""; info = "" }
 
     fun validate(): String? = when {
-        !email.contains("@") || email.length < 5 -> "اكتب بريداً إلكترونياً صحيحاً"
+        register && (!email.contains("@") || email.length < 5) -> "اكتب بريداً إلكترونياً صحيحاً"
+        !register && !email.contains("@") && email.count { it.isDigit() } < 9 -> "اكتب بريدك الإلكتروني أو رقم هاتفك"
+        !register && email.contains("@") && email.length < 5 -> "اكتب بريداً إلكترونياً صحيحاً"
         password.length < 8 -> "كلمة المرور يجب أن تكون 8 أحرف أو أكثر"
         register && ownerName.isBlank() -> "اكتب اسمك"
         register && phone.isBlank() -> "اكتب رقم هاتفك"
@@ -330,7 +332,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                     }
                     // Enter on the email field moves to the password field.
                     OutlinedTextField(email, { email = it.trim() }, Modifier.fillMaxWidth(), shape = fieldShape,
-                        label = { Text("البريد الإلكتروني") }, singleLine = true,
+                        label = { Text(if (register) "البريد الإلكتروني" else "البريد الإلكتروني أو رقم الهاتف") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
                         keyboardActions = next)
                     // Enter on the password field submits the form.

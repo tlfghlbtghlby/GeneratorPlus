@@ -23,7 +23,8 @@ class ApiException(msg: String) : Exception(msg)
 data class Owner(
     val id: String, val ownerName: String, val phone: String, val generatorName: String,
     val governorate: String, val area: String,
-    val plan: String, val startsAt: Long, val expiresAt: Long, val active: Boolean, val hasLicense: Boolean
+    val plan: String, val startsAt: Long, val expiresAt: Long, val active: Boolean, val hasLicense: Boolean,
+    val email: String = ""
 ) {
     fun daysLeft(now: Long = System.currentTimeMillis()): Int =
         if (expiresAt <= now) 0 else (((expiresAt - now) + 86_399_999L) / 86_400_000L).toInt()
@@ -151,6 +152,11 @@ class Api(ctx: Context) {
         val ps = JSONArray(call("GET", rest(
             "profiles?select=owner_id,owner_name,phone,generator_name,governorate,area&order=created_at.desc&limit=1000")))
         val ls = JSONArray(call("GET", rest("licenses?select=owner_id,plan,starts_at,expires_at,active&limit=1000")))
+        val emails = HashMap<String, String>()
+        try {
+            val es = JSONArray(call("POST", rest("rpc/admin_owner_emails"), "{}"))
+            for (i in 0 until es.length()) es.getJSONObject(i).let { emails[it.getString("owner_id")] = it.optString("email") }
+        } catch (e: Exception) { }
         val byOwner = HashMap<String, JSONObject>()
         for (i in 0 until ls.length()) byOwner[ls.getJSONObject(i).getString("owner_id")] = ls.getJSONObject(i)
         return (0 until ps.length()).map {
@@ -161,7 +167,7 @@ class Api(ctx: Context) {
                 p.optString("governorate"), p.optString("area"),
                 l?.optString("plan") ?: "", l?.let { x -> parseTime(x.getString("starts_at")) } ?: 0L,
                 l?.let { x -> parseTime(x.getString("expires_at")) } ?: 0L,
-                l?.optBoolean("active") ?: false, l != null)
+                l?.optBoolean("active") ?: false, l != null, emails[id] ?: "")
         }
     }
 

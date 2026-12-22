@@ -185,12 +185,12 @@ fun OwnersTab(api: Api, owners: List<Owner>, error: String, scope: CoroutineScop
     var picked by remember { mutableStateOf<Owner?>(null) }
     val shown = owners.filter {
         query.isBlank() || it.generatorName.contains(query, true) || it.ownerName.contains(query, true) ||
-            it.phone.contains(query)
+            it.phone.contains(query) || it.email.contains(query, true)
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("بحث بالاسم أو المولدة أو الهاتف") })
+            label = { Text("بحث بالاسم أو المولدة أو الهاتف أو البريد") })
         Text("عدد الحسابات: ${owners.size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         shown.forEach { o ->
@@ -199,6 +199,7 @@ fun OwnersTab(api: Api, owners: List<Owner>, error: String, scope: CoroutineScop
                 Column(Modifier.padding(14.dp)) {
                     Text(o.generatorName.ifBlank { "بدون اسم" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text("${o.ownerName} · ${o.phone}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (o.email.isNotBlank()) Text(o.email, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     Text("${o.governorate} ${o.area}".trim(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
                     val status = when {
@@ -248,6 +249,13 @@ fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${o.ownerName} · ${o.phone}")
+                if (o.email.isNotBlank()) {
+                    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(o.email, Modifier.weight(1f), fontSize = 14.sp)
+                        TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(o.email)) }) { Text("نسخ", fontSize = 12.sp) }
+                    }
+                }
                 Text("النوع: ${planName(o.plan)}")
                 Text("البداية: ${fmtDate(o.startsAt)}  ·  النهاية: ${fmtDate(o.expiresAt)}")
                 Text("الحالة: " + if (o.active) "مفعّل" else "موقوف")
