@@ -128,11 +128,9 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                     if (pr == null || pr <= 0) { err = "اكتب سعر الأمبير"; return@Button }
                     if (tid.isEmpty()) { err = "اختر الاشتراك"; return@Button }
                     val key = String.format(java.util.Locale.US, "%04d-%02d", yy, mm)
-                    val old = b.prices.firstOrNull { it.typeId == tid && it.month == key }
                     scope.launch {
                         val now = System.currentTimeMillis()
-                        dao.put(old?.copy(price = pr, updatedAt = now, dirty = true, attempts = 0)
-                            ?: AmpPriceE(UUID.randomUUID().toString(), tid, key, pr, now, null, true))
+                        dao.put(AmpPriceE(UUID.randomUUID().toString(), tid, key, pr, now, null, true))
                     }
                     ActLog.add(ctx, "إضافة تسعيرة ${money(pr)} لشهر $key")
                     curId = tid; view = "detail"

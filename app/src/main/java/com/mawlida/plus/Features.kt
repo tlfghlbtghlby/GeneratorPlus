@@ -66,9 +66,9 @@ class Book(
     val prices: List<AmpPriceE> = emptyList()
 ) {
     private val price = types.associate { it.id to it.ampPrice }
-    /** The price in force for a month: the latest entry up to that month, else the type's base price. */
+    /** Price for a month = sum of all pricings added for that month (e.g. 6000 then another 5000); if none, the type's base price. */
     fun priceAt(typeId: String, m: String): Long =
-        prices.filter { it.typeId == typeId && it.month <= m }.maxByOrNull { it.month }?.price ?: (price[typeId] ?: 0L)
+        prices.filter { it.typeId == typeId && it.month == m }.takeIf { it.isNotEmpty() }?.sumOf { it.price } ?: (price[typeId] ?: 0L)
     fun dueIn(s: SubscriberE, m: String) = s.amps.toLong() * priceAt(s.typeId, m)
     fun paidIn(s: SubscriberE, m: String) = pays.filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
     /** Months (from the subscriber's first month to now) that are not fully paid. */
