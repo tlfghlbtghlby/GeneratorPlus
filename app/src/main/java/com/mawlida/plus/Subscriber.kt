@@ -92,7 +92,9 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     var detail by remember { mutableStateOf<PaymentE?>(null) }
     if (editing) { SubscriberFormPage(s, b, dao, scope, { editing = false }, { onBack() }); return }
     BackHandler { onBack() }
-    val debts = b.debts(s)
+    val allCharges = b.charges(s)
+    val debts = allCharges.filter { it.left > 0 }
+    val settled = allCharges.filter { it.left <= 0 }.sortedByDescending { it.month }
     val myPays = b.pays.filter { it.subscriberId == s.id }.sortedByDescending { it.createdAt }
     val type = b.types.firstOrNull { it.id == s.typeId }
     val date = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date(s.createdAt))
@@ -171,6 +173,16 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                     "المتبقي ${money(d.left)}" + (if (d.paid > 0) " • مسدد ${money(d.paid)}" else "") + (if (d.note.isNotBlank()) " • ${d.note}" else ""),
                     button = "تسديد", danger = true) {
                     if (!readOnly) { if (d.manualId != null) debtOpt = d else if (Me.can("pay")) payFor = d }
+                }
+            }
+            if (settled.isNotEmpty()) {
+                item { Spacer(Modifier.height(4.dp)); Text("مستحقات مسددة (${settled.size})", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+                items(settled, key = { "s" + it.month + it.due + (it.manualId ?: "") }) { d ->
+                    ActionCard(if (d.manualId != null) "✍" else "📅", showDate(d.month),
+                        "المبلغ ${money(d.due)} • مسدد بالكامل" + (if (d.note.isNotBlank()) " • ${d.note}" else ""),
+                        button = if (d.manualId != null && !readOnly) "تفاصيل" else "مسدد ✓") {
+                        if (!readOnly && d.manualId != null) debtOpt = d
+                    }
                 }
             }
             item { Spacer(Modifier.height(4.dp)); Text("سجل التسديد", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
