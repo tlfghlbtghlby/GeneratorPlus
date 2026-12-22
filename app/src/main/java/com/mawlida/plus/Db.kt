@@ -106,6 +106,18 @@ interface AppDao {
     @Query("UPDATE boards SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteBoard(id: String, t: Long)
     @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteFuse(id: String, t: Long)
     @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE boardId=:b AND deletedAt IS NULL") suspend fun deleteFusesOf(b: String, t: Long)
+    // ---- recycle bin: boards, fuses, debts, subscription types, pricings ----
+    @Query("SELECT * FROM boards WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedBoards(): Flow<List<BoardE>>
+    @Query("SELECT * FROM fuses WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedFuses(): Flow<List<FuseE>>
+    @Query("SELECT * FROM manual_debts WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedDebts(): Flow<List<DebtE>>
+    @Query("SELECT * FROM sub_types WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedTypes(): Flow<List<SubTypeE>>
+    @Query("SELECT * FROM amp_prices WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedAmps(): Flow<List<AmpPriceE>>
+    @Query("UPDATE boards SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreBoard(id: String, t: Long)
+    @Query("UPDATE fuses SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE boardId=:b AND deletedAt=:da") suspend fun restoreFusesOf(b: String, da: Long, t: Long)
+    @Query("UPDATE fuses SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreFuse(id: String, t: Long)
+    @Query("UPDATE manual_debts SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreDebt(id: String, t: Long)
+    @Query("UPDATE sub_types SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreType(id: String, t: Long)
+    @Query("UPDATE amp_prices SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreAmp(id: String, t: Long)
     @Query("UPDATE subscribers SET boardId='', fuseId='', updatedAt=:t, dirty=1, attempts=0 WHERE boardId=:b") suspend fun clearBoard(b: String, t: Long)
     @Query("UPDATE subscribers SET fuseId='', updatedAt=:t, dirty=1, attempts=0 WHERE fuseId=:f") suspend fun clearFuse(f: String, t: Long)
     @Query("UPDATE subscribers SET boardId=:b, fuseId='', updatedAt=:t, dirty=1, attempts=0 WHERE id IN (:ids)") suspend fun assignBoard(b: String, ids: List<String>, t: Long)

@@ -333,7 +333,8 @@ suspend fun printText(ctx: Context, text: String, qr: String? = null): String = 
 
 fun receiptText(
     ctx: Context, shop: String, name: String, amount: String, month: String,
-    serial: Int = 0, amps: Int = 0, ampPrice: Long = 0, debt: Long = -1
+    serial: Int = 0, amps: Int = 0, ampPrice: Long = 0, debt: Long = -1,
+    items: List<Pair<String, String>> = emptyList(), receiptNo: String = ""
 ): String {
     val gen = LocalPrefs.gen(ctx).ifBlank { shop }
     val title = if (LocalPrefs.rf(ctx, "gen")) gen else "وصل تسديد"
@@ -343,7 +344,11 @@ fun receiptText(
     if (serial > 0 && LocalPrefs.rf(ctx, "serial")) sb.append("رقم الجوزة: $serial\n")
     if (amps > 0 && LocalPrefs.rf(ctx, "amps")) sb.append("عدد الأمبيرات: $amps\n")
     if (ampPrice > 0 && LocalPrefs.rf(ctx, "price")) sb.append("سعر الأمبير: ${money(ampPrice)}\n")
-    if (LocalPrefs.rf(ctx, "month")) sb.append("شهر التسديد: $month\n")
+    if (receiptNo.isNotBlank()) sb.append("رقم الوصل: $receiptNo\n")
+    if (items.isNotEmpty()) {
+        sb.append("المسدَّد في هذا الوصل:\n")
+        items.forEach { (l, a) -> sb.append(" • $l: $a\n") }
+    } else if (LocalPrefs.rf(ctx, "month")) sb.append("شهر التسديد: $month\n")
     if (LocalPrefs.rf(ctx, "amount")) sb.append("المبلغ المسدد: $amount\n")
     if (debt >= 0 && LocalPrefs.rf(ctx, "debt")) sb.append("الديون المستحقة: ${money(debt)}\n")
     val acc = LocalPrefs.accName(ctx)

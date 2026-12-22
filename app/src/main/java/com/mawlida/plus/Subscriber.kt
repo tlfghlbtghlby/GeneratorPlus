@@ -88,6 +88,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     var payFor by remember { mutableStateOf<DebtRow?>(null) }
     var debtOpt by remember { mutableStateOf<DebtRow?>(null) }
     var addDebt by remember { mutableStateOf(false) }
+    var multiPay by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<PaymentE?>(null) }
     if (editing) { SubscriberFormPage(s, b, dao, scope, { editing = false }, { onBack() }); return }
     BackHandler { onBack() }
@@ -148,6 +149,10 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("سجل المستحقات", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    if (!readOnly && debts.size >= 2 && Me.can("pay")) {
+                        OutlinedButton({ multiPay = true }, shape = RoundedCornerShape(22.dp)) { Text("تسديد متعدد") }
+                        Spacer(Modifier.width(6.dp))
+                    }
                     if (!readOnly) OutlinedButton({ addDebt = true }, shape = RoundedCornerShape(22.dp)) { Text("اضافة دين") }
                 }
             }
@@ -195,6 +200,8 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             Button({ qr = false }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("اغلاق") }
         }
     }
+
+    if (multiPay) MultiPaySheet(s, b, debts, dao, scope) { multiPay = false }
 
     if (addDebt) ModalBottomSheet(onDismissRequest = { addDebt = false }) {
         val now = Calendar.getInstance()
@@ -263,7 +270,8 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             confirmButton = {
                 TextButton({
                     scope.launch {
-                        val r = printText(ctx, receiptText(ctx, "مولدة بلس", s.name, money(p.amount), monthLabel(p.month),
+                        val grp = myPays.filter { it.createdAt == p.createdAt && it.subscriberId == p.subscriberId }
+                        val r = printText(ctx, if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة بلس", s.name, money(p.amount), monthLabel(p.month),
                             serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s)),
                             qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
                         android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
@@ -399,6 +407,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                     val sr = serial.toIntOrNull()
                     scope.launch {
                         val now = System.currentTimeMillis()
+                        ActLog.add(ctx, (if (cur == null) "إضافة مشترك: " else "تعديل مشترك: ") + name.trim())
                         if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free))
                         else dao.put(cur.copy(name = name.trim(), phone = phone.trim(), amps = a, typeId = typeId, note = note.trim(),
                             serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, createdAt = created, updatedAt = now, dirty = true, attempts = 0))

@@ -662,12 +662,22 @@ fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
     val pays by dao.deletedPayments().collectAsState(initial = emptyList())
     val res by dao.deletedResources().collectAsState(initial = emptyList())
     val wal by dao.deletedWallet().collectAsState(initial = emptyList())
+    val boards by dao.deletedBoards().collectAsState(initial = emptyList())
+    val fuses by dao.deletedFuses().collectAsState(initial = emptyList())
+    val debts by dao.deletedDebts().collectAsState(initial = emptyList())
+    val types by dao.deletedTypes().collectAsState(initial = emptyList())
+    val amps by dao.deletedAmps().collectAsState(initial = emptyList())
     val names = b.subs.associate { it.id to it.name } + subs.associate { it.id to it.name }
     val rows = buildList<Triple<String, String, suspend () -> Unit>> {
         subs.forEach { x -> add(Triple("مشترك: ${x.name}", "", { dao.restoreSubscriber(x.id, System.currentTimeMillis()) })) }
         pays.forEach { x -> add(Triple("دفعة ${money(x.amount)}", names[x.subscriberId] ?: "", { dao.restorePayment(x.id, System.currentTimeMillis()) })) }
         res.forEach { x -> add(Triple("مصروف ${kindLabel(x.kind)} ${money(x.amount)}", x.note, { dao.restoreResource(x.id, System.currentTimeMillis()) })) }
         wal.forEach { x -> add(Triple((if (x.kind == "deposit") "إيداع " else "سحب ") + money(x.amount), x.note, { dao.restoreWallet(x.id, System.currentTimeMillis()) })) }
+        boards.forEach { x -> add(Triple("بورد: ${x.name}", "يُسترجع مع فيزاته، وتُعاد نسبة المشتركين إليه يدوياً", { val t = System.currentTimeMillis(); dao.restoreBoard(x.id, t); x.deletedAt?.let { da -> dao.restoreFusesOf(x.id, da, t) } })) }
+        fuses.forEach { x -> add(Triple("فيز: ${x.name}", "", { dao.restoreFuse(x.id, System.currentTimeMillis()) })) }
+        debts.forEach { x -> add(Triple("دين ${money(x.amount)}", (names[x.subscriberId] ?: "") + (if (x.note.isNotBlank()) " • ${x.note}" else ""), { dao.restoreDebt(x.id, System.currentTimeMillis()) })) }
+        types.forEach { x -> add(Triple("اشتراك: ${x.name}", "", { dao.restoreType(x.id, System.currentTimeMillis()) })) }
+        amps.forEach { x -> add(Triple("تسعيرة ${money(x.price)}", x.month, { dao.restoreAmp(x.id, System.currentTimeMillis()) })) }
     }
     AlertDialog(scroll = false, 
         onDismissRequest = onClose,

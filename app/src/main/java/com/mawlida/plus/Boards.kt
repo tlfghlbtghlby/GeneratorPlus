@@ -162,8 +162,8 @@ fun BoardsPage(b: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) 
             Button({
                 if (v.isNotBlank()) {
                     val now = System.currentTimeMillis(); val id = UUID.randomUUID().toString()
-                    if (sheet == "board") scope.launch { dao.put(BoardE(id, v.trim(), now, null, true)) }
-                    else scope.launch { dao.put(FuseE(id, board!!.id, v.trim(), now, null, true)) }
+                    if (sheet == "board") scope.launch { dao.put(BoardE(id, v.trim(), now, null, true)); ActLog.add(ctx, "إضافة بورد ${v.trim()}") }
+                    else scope.launch { dao.put(FuseE(id, board!!.id, v.trim(), now, null, true)); ActLog.add(ctx, "إضافة فيز ${v.trim()}") }
                     sheet = ""
                 }
             }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("اضافة", fontSize = 17.sp) }
