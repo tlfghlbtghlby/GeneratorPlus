@@ -60,18 +60,6 @@ fun SettingsTab(
         "log" -> { LogPage { page = "" }; return }
         "license" -> { LicensePage(s, { page = "" }, onRefresh); return }
     }
-    var page by remember { mutableStateOf("") }
-    var genSheet by remember { mutableStateOf(false) }
-    LaunchedEffect(s.profile?.generatorName) {
-        if (LocalPrefs.gen(ctx).isBlank() && !s.profile?.generatorName.isNullOrBlank()) LocalPrefs.setGen(ctx, s.profile!!.generatorName)
-    }
-    when (page) {
-        "printer" -> { PrinterPage({ page = "" }, { page = "design" }, scope); return }
-        "design" -> { ReceiptDesignPage { page = "printer" }; return }
-        "other" -> { OtherSettingsPage { page = "" }; return }
-        "log" -> { LogPage { page = "" }; return }
-        "license" -> { LicensePage(s, { page = "" }, onRefresh); return }
-    }
     if (plans.isNotEmpty()) { PlansPage(plans, book, dao, scope) { plans = "" }; return }
     if (wallet) {
         BackHandler { wallet = false }
