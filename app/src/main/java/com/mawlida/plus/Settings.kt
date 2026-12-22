@@ -61,6 +61,7 @@ fun SettingsTab(
         "log" -> { LogPage { page = "" }; return }
         "restore" -> { RestorePage(book, dao, scope) { page = "" }; return }
         "license" -> { LicensePage(s, { page = "" }, onRefresh); return }
+        "sessions" -> { SessionsPage(api) { page = "" }; return }
     }
     if (plans == "boards") { BoardsPage(book, dao, scope) { plans = "" }; return }
     if (plans.isNotEmpty()) { PlansPage(plans, book, dao, scope) { plans = "" }; return }
@@ -140,7 +141,8 @@ fun SettingsTab(
             if (!limited) {
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                 SRow("💾", "النسخ الاحتياطي والاستعادة") { page = "restore" }
-                SRow("📜", "سجل الحركات", last = true) { page = "log" }
+                SRow("📜", "سجل الحركات") { page = "log" }
+                SRow("📱", "الجلسات", last = true) { page = "sessions" }
             }
         }
 

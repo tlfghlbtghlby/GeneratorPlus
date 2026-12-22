@@ -176,6 +176,14 @@ fun OwnerShell(
     DisposableEffect(db) { onDispose { db.close() } }
     val dao = db.dao()
     val scope = rememberCoroutineScope()
+    LaunchedEffect(api.userId) {
+        var first = true
+        while (true) {
+            try { api.pingDevice(first) } catch (e: Exception) { }
+            first = false
+            kotlinx.coroutines.delay(60_000)
+        }
+    }
 
     val types by dao.types().collectAsState(initial = emptyList())
     val allSubs by dao.subscribers().collectAsState(initial = emptyList())

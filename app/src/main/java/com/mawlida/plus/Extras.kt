@@ -370,6 +370,13 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
     var msg by remember { mutableStateOf("") }
     var permFor by remember { mutableStateOf("") }
     var askDel by remember { mutableStateOf("") }
+    var codes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var askRot by remember { mutableStateOf("") }
+    fun fmt(c: String) = c.chunked(4).joinToString("-")
+    fun copyCode(c: String) {
+        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("code", c))
+        android.widget.Toast.makeText(ctx, "تم نسخ الرمز", android.widget.Toast.LENGTH_SHORT).show()
+    }
     fun handIn(id: String) = book.walletRows(Me.owner).filter { it.acc == id }.sumOf { it.signed }
     fun load() = scope.launch {
         try {
@@ -386,24 +393,32 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
             scope.launch { try { api.deleteAccountant(id); permFor = ""; load() } catch (e: Exception) { msg = "تعذر الحذف" } }
         }) { Text("حذف", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ askDel = "" }) { Text("إلغاء") } })
+    if (askRot.isNotEmpty()) AlertDialog(onDismissRequest = { askRot = "" }, title = { Text("تغيير رمز المحاسب") },
+        text = { Text("سيتوقف الرمز القديم عن العمل ويُنشأ رمز جديد. هل تريد تسجيل خروج كل من دخل بالرمز القديم، أم إبقاءهم داخل التطبيق؟") },
+        confirmButton = { TextButton({
+            val id = askRot; askRot = ""
+            scope.launch { try { codes = codes + (id to api.rotateAccountantCode(id, true)); msg = "تم تغيير الرمز وتسجيل خروج الجميع" } catch (e: Exception) { msg = "تعذر تغيير الرمز" } }
+        }) { Text("تسجيل خروجهم") } },
+        dismissButton = { Row {
+            TextButton({
+                val id = askRot; askRot = ""
+                scope.launch { try { codes = codes + (id to api.rotateAccountantCode(id, false)); msg = "تم تغيير الرمز وبقي الداخلون كما هم" } catch (e: Exception) { msg = "تعذر تغيير الرمز" } }
+            }) { Text("إبقاؤهم") }
+            TextButton({ askRot = "" }) { Text("إلغاء") }
+        } })
     AlertDialog(onDismissRequest = onClose, title = { Text("المحاسبون") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("أنشئ رمزاً للمحاسب وأرسله له. يفتح التطبيق ويختار «لدي رمز محاسب» ثم يكتب الرمز فقط ويدخل مباشرة، فيرى المشتركين ويضيف الدفعات ولا يستطيع الحذف ولا التعديل. الرمز يعمل مرة واحدة وجهازاً واحداً؛ إن خرج المحاسب من التطبيق يحتاج رمزاً جديداً. «إيقاف» يمنعه فوراً.", fontSize = 12.sp,
+                Text("لكل محاسب رمز ثابت لا يتغير إلا إذا غيّرته أنت. يفتح التطبيق ويختار «لدي رمز محاسب» ثم يكتب الرمز فقط، ويمكنه الدخول من أكثر من جهاز. يرى المشتركين ويضيف الدفعات ولا يستطيع الحذف ولا التعديل. «إيقاف» يمنعه فوراً، و«تسجيل خروج» يخرجه من أجهزته دون تغيير الرمز.", fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(name, { name = it }, label = { Text("اسم المحاسب") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Button({
                     if (name.isBlank()) { msg = "اكتب الاسم"; return@Button }
                     scope.launch {
-                        try { code = api.createInvite(name.trim()); msg = ""; name = "" }
-                        catch (e: Exception) { msg = "تعذر إنشاء الرمز" }
+                        try { val (id, c) = api.createAccountant(name.trim()); codes = codes + (id to c); permFor = id; msg = ""; name = ""; load() }
+                        catch (e: Exception) { msg = "تعذر إضافة المحاسب" }
                     }
-                }, Modifier.fillMaxWidth()) { Text("إنشاء رمز دعوة") }
-                if (code.isNotEmpty()) {
-                    Text("الرمز: ${code.chunked(4).joinToString("-")} (صالح 48 ساعة ولمرة واحدة، لا يظهر مرة أخرى)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
-                    OutlinedButton({ shareText(ctx, "رمز دخولك كمحاسب في تطبيق مولدة بلس: ${code.chunked(4).joinToString("-")}\nافتح التطبيق، اختر «لدي رمز محاسب»، واكتب الرمز فقط. صالح 48 ساعة ويعمل مرة واحدة، ولا تشاركه مع أحد.") },
-                        Modifier.fillMaxWidth()) { Text("مشاركة الرمز") }
-                }
+                }, Modifier.fillMaxWidth()) { Text("إضافة محاسب") }
                 if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 if (links.isNotEmpty()) Text("المحاسبون الحاليون", fontWeight = FontWeight.Bold)
                 links.forEach { o ->
@@ -453,14 +468,21 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                                     Text(bd.name, fontSize = 14.sp)
                                 }
                             }
-                            OutlinedButton({
-                                scope.launch {
-                                    try { code = api.reissueCode(id); msg = "" }
-                                    catch (e: Exception) { msg = "تعذر إنشاء الرمز" }
-                                }
-                            }, Modifier.fillMaxWidth()) { Text("رمز دخول جديد (ضاع الرمز أو حُذف التطبيق)") }
-                            Text("الرمز الجديد يُدخله بالحساب نفسه وبصلاحياته نفسها، وعند استعماله يخرج من أي جهاز دخل به سابقاً. يظهر الرمز أعلى الشاشة.",
-                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            LaunchedEffect(id) { if (codes[id] == null) try { codes = codes + (id to api.accountantCode(id)) } catch (e: Exception) { } }
+                            val c = codes[id]
+                            Text("رمز الدخول", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(if (c == null) "جارٍ التحميل..." else fmt(c), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = MaterialTheme.colorScheme.secondary)
+                            if (c != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button({ copyCode(c) }, Modifier.weight(1f)) { Text("نسخ الرمز", fontSize = 13.sp) }
+                                OutlinedButton({ shareText(ctx, "رمز دخولك كمحاسب في تطبيق مولدة بلس: ${fmt(c)}\nافتح التطبيق، اختر «لدي رمز محاسب»، واكتب الرمز فقط. لا تشاركه مع أحد.") },
+                                    Modifier.weight(1f)) { Text("مشاركة", fontSize = 13.sp) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton({
+                                    scope.launch { try { api.logoutAccountant(id); msg = "سُجّل خروجه من كل أجهزته، والرمز كما هو" } catch (e: Exception) { msg = "تعذر تسجيل الخروج" } }
+                                }, Modifier.weight(1f)) { Text("تسجيل خروج", fontSize = 13.sp) }
+                                OutlinedButton({ askRot = id }, Modifier.weight(1f)) { Text("تغيير الرمز", fontSize = 13.sp) }
+                            }
                             OutlinedButton({ askDel = id }, Modifier.fillMaxWidth()) { Text("حذف المحاسب", color = MaterialTheme.colorScheme.error) }
                             Text("تسجيل التسديدات تُفرض من الخادم نفسه، والبقية تُخفى من واجهة المحاسب. لا يستطيع المحاسب الحذف ولا التعديل في أي حال.",
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

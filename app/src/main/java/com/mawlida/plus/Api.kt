@@ -63,11 +63,12 @@ val ACC_PERMS = listOf(
     "wa" to "إرسال رسائل الوتساب"
 )
 
-class Api(ctx: Context) {
+class Api(private val appCtx: Context) {
+    private val ctx get() = appCtx
     init { Me.api = this }
     private fun syncMe() { Me.id = userId ?: ""; Me.accountant = dataOwner != null; Me.owner = dataOwner ?: userId ?: "" }
     private val http = OkHttpClient()
-    private val prefs = ctx.getSharedPreferences("auth", Context.MODE_PRIVATE)
+    private val prefs = appCtx.getSharedPreferences("auth", Context.MODE_PRIVATE)
     private val json = "application/json".toMediaType()
     var token: String? = null
     var userId: String? = null
@@ -248,6 +249,27 @@ class Api(ctx: Context) {
         val o = JSONObject(t)
         save(o.getJSONObject("session"))
         return o.getString("owner_id")
+    }
+    // ----- permanent accountant codes + sessions -----
+    private suspend fun accAdmin(body: JSONObject): JSONObject =
+        JSONObject(call("POST", "$SUPABASE_URL/functions/v1/accountant-admin", body.toString()))
+    /** Creates the accountant with a permanent code; returns (id, code). */
+    suspend fun createAccountant(name: String): Pair<String, String> {
+        val o = accAdmin(JSONObject().put("action", "create").put("name", name))
+        return o.getString("id") to o.getString("code")
+    }
+    suspend fun accountantCode(id: String): String = accAdmin(JSONObject().put("action", "ensure_code").put("acc", id)).getString("code")
+    /** New code; with logoutAll everyone who entered with the old one is signed out. */
+    suspend fun rotateAccountantCode(id: String, logoutAll: Boolean): String =
+        accAdmin(JSONObject().put("action", "rotate").put("acc", id).put("logout_all", logoutAll)).getString("code")
+    suspend fun logoutAccountant(id: String) { accAdmin(JSONObject().put("action", "logout").put("acc", id)) }
+    suspend fun mySessions(): JSONObject = JSONObject(call("POST", rest("rpc/my_sessions"), "{}"))
+    private fun deviceId(): String = prefs.getString("device_id", null) ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("device_id", it).apply() }
+    suspend fun pingDevice(launch: Boolean) {
+        val ver = try { appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+        val name = (android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + android.os.Build.MODEL).trim()
+        call("POST", rest("rpc/ping_device"), JSONObject().put("p_device", deviceId()).put("p_name", name)
+            .put("p_version", ver).put("p_launch", launch).toString())
     }
     suspend fun accountantLinks(): JSONArray = JSONArray(call("GET", rest("accountant_links?select=*&order=created_at.desc")))
     suspend fun setAccountantActive(id: String, active: Boolean) {
