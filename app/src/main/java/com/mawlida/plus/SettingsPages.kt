@@ -158,6 +158,7 @@ fun OtherSettingsPage(onBack: () -> Unit) {
     var auto by remember { mutableStateOf(LocalPrefs.autoSync(ctx)) }
     var wa by remember { mutableStateOf(LocalPrefs.waOn(ctx)) }
     var guard by remember { mutableStateOf(LocalPrefs.guardOn(ctx)) }
+    var autoPr by remember { mutableStateOf(LocalPrefs.autoPrint(ctx)) }
     var tpl by remember { mutableStateOf(LocalPrefs.template(ctx)) }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         PageTop("اعدادات اخرى", onBack)
@@ -165,13 +166,14 @@ fun OtherSettingsPage(onBack: () -> Unit) {
             CheckCard("مزامنة تلقائية", auto) { auto = it }
             CheckCard("تفعيل إرسال رسالة على الوتساب", wa) { wa = it }
             CheckCard("طلب البصمة عند الحذف الحرج", guard) { guard = it }
+            CheckCard("طباعة الوصل تلقائياً بعد التسديد", autoPr) { autoPr = it }
             Text("رسالة الوتساب", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
             Text("استخدم {الاسم} و{المبلغ} و{الشهر} وسيتم استبدالها تلقائياً.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(tpl, { tpl = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), minLines = 3)
         }
         Spacer(Modifier.height(8.dp))
         SaveButton {
-            LocalPrefs.setAutoSync(ctx, auto); LocalPrefs.setWaOn(ctx, wa); LocalPrefs.setGuard(ctx, guard)
+            LocalPrefs.setAutoSync(ctx, auto); LocalPrefs.setWaOn(ctx, wa); LocalPrefs.setGuard(ctx, guard); LocalPrefs.setAutoPrint(ctx, autoPr)
             LocalPrefs.setTemplate(ctx, tpl.ifBlank { LocalPrefs.DEFAULT_TEMPLATE }); onBack()
         }
         Spacer(Modifier.height(12.dp))

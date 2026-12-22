@@ -111,6 +111,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                         b.fuses.firstOrNull { it.id == s.fuseId }?.let { InfoRow("🔋", "الفيز", it.name) }
                         InfoRow("#", "رقم الجوزة", s.serial.toString())
                         InfoRow("⚡", "عدد الامبيرات", if (s.giftAmps > 0) "${s.amps} + ${s.giftAmps} هدية" else s.amps.toString())
+                        if (s.isFree) InfoRow("🆓", "نوع الاشتراك", "مجاني")
                         if (s.fixedAmount > 0) InfoRow("💵", "مبلغ شهري ثابت", money(s.fixedAmount))
                         InfoRow("🧩", "الاشتراك", type?.name ?: "—")
                         if (s.phone.isNotBlank()) InfoRow("📞", "الهاتف", s.phone)
@@ -242,6 +243,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                 val now = System.currentTimeMillis()
                 dao.put(PaymentE(UUID.randomUUID().toString(), s.id, amount, d.month.take(7), note, now, now, null, true))
                 ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name}")
+                autoPrintReceipt(ctx, b, s, amount, d.month.take(7))
             }
             payFor = null
         }
@@ -301,6 +303,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
     var amps by remember { mutableStateOf(cur?.amps?.toString() ?: "") }
     var serial by remember { mutableStateOf(cur?.serial?.toString() ?: "") }
     var gift by remember { mutableStateOf(cur?.giftAmps?.takeIf { it > 0 }?.toString() ?: "") }
+    var free by remember { mutableStateOf(cur?.isFree ?: false) }
     var fixed by remember { mutableStateOf(cur?.fixedAmount?.takeIf { it > 0 }?.toString() ?: "") }
     var typeId by remember { mutableStateOf(cur?.typeId ?: b.types.firstOrNull()?.id ?: "") }
     var phone by remember { mutableStateOf(cur?.phone ?: "") }
@@ -338,6 +341,9 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             FormField(amps, { amps = it }, "عدد الامبيرات", "⚡", number = true, max = 4)
             FormField(gift, { gift = it }, "أمبير هدية (غير محسوب بالمال)", "🎁", number = true, max = 4)
             FormField(fixed, { fixed = it }, "مبلغ شهري ثابت (بدون تسعيرة)", "💵", number = true, max = 9)
+            Row(Modifier.fillMaxWidth().clickable { free = !free }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(free, { free = it }); Text("اشتراك مجاني (لا تُحسب عليه استحقاقات)", fontWeight = FontWeight.Bold)
+            }
             Text("إذا كتبت مبلغاً ثابتاً يدفعه المشترك كل شهر نفس المبلغ بغض النظر عن التسعيرة. أمبيرات الهدية لا تُحسب عليه، لكنها تظهر في الإحصائيات ضمن العدد الحقيقي.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FormField(serial, { serial = it }, "رقم الجوزة", "#", number = true, max = 6)
@@ -392,9 +398,9 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                     val sr = serial.toIntOrNull()
                     scope.launch {
                         val now = System.currentTimeMillis()
-                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g))
+                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free))
                         else dao.put(cur.copy(name = name.trim(), phone = phone.trim(), amps = a, typeId = typeId, note = note.trim(),
-                            serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, createdAt = created, updatedAt = now, dirty = true, attempts = 0))
+                            serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, createdAt = created, updatedAt = now, dirty = true, attempts = 0))
                     }
                     onClose()
                 }

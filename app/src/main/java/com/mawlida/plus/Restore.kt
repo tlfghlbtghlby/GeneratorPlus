@@ -29,9 +29,10 @@ import java.util.UUID
 import java.util.zip.GZIPInputStream
 
 /** Receives the file chosen from the system file picker (MainActivity forwards onActivityResult here). */
-object FilePick { var cb: ((Uri) -> Unit)? = null; var save: ((Uri) -> Unit)? = null }
+object FilePick { var cb: ((Uri) -> Unit)? = null; var save: ((Uri) -> Unit)? = null; var csv: ((Uri) -> Unit)? = null }
 const val PICK_BACKUP_CODE = 7001
 const val SAVE_BACKUP_CODE = 7002
+const val SAVE_CSV_CODE = 7003
 const val BACKUP_EXT = "generatorplus"
 
 class ImportResult(val owner: String, val counts: List<Pair<String, Int>>, val notes: List<String>)
@@ -112,13 +113,12 @@ object MoliImport {
                 it.s("notes")?.let { n -> extra.add(n) }
                 it.s("houseNumber")?.let { h -> extra.add("رقم الدار: $h") }
                 if (it.l("amperDiscount") > 0) extra.add("خصم ${it.l("amperDiscount")} أمبير")
-                if (it.b("isFree")) extra.add("اشتراك مجاني")
                 if (!it.b("isActive")) extra.add("غير مفعل")
                 val e = SubscriberE(uid(it.s("id")), it.l("index").toInt(), it.s("name") ?: "مشترك", it.s("phoneNumber") ?: "",
                     it.l("amperCount").toInt(), uid(it.s("subscriptionId")), extra.joinToString(" | "),
                     ts(it.s("createdAt"), now), now, null, true,
                     boardId = it.s("boardId")?.let { x -> uid(x) } ?: "", fuseId = it.s("phaseId")?.let { x -> uid(x) } ?: "",
-                    fixedAmount = it.l("fixedDueAmount"))
+                    fixedAmount = it.l("fixedDueAmount"), isFree = it.b("isFree"))
                 subById[it.s("id")] = e
                 dao.put(e)
             }
@@ -141,7 +141,7 @@ object MoliImport {
             rows(db, "RateDue").forEach { d ->
                 if (d.b("isCanceled")) { canceledDues++; return@forEach }
                 val sub = subById[d.s("subscriberId")] ?: return@forEach
-                if (sub.fixedAmount > 0) return@forEach
+                if (sub.fixedAmount > 0 || sub.isFree) return@forEach
                 val rate = rateById[d.s("rateId")]
                 val since = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date(sub.createdAt))
                 val rateDate = rate?.s("date")?.take(10)
@@ -197,7 +197,7 @@ fun backupJson(b: Book): String {
     j.put("types", JSONArray(b.types.map { JSONObject().put("id", it.id).put("name", it.name).put("price", it.ampPrice) }))
     j.put("subs", JSONArray(b.subs.map { JSONObject().put("id", it.id).put("serial", it.serial).put("name", it.name)
         .put("phone", it.phone).put("amps", it.amps).put("type", it.typeId).put("note", it.note).put("c", it.createdAt)
-        .put("token", it.token).put("board", it.boardId).put("fuse", it.fuseId).put("fixed", it.fixedAmount).put("gift", it.giftAmps) }))
+        .put("token", it.token).put("board", it.boardId).put("fuse", it.fuseId).put("fixed", it.fixedAmount).put("gift", it.giftAmps).put("free", it.isFree) }))
     j.put("pays", JSONArray(b.pays.map { JSONObject().put("id", it.id).put("sub", it.subscriberId)
         .put("amount", it.amount).put("month", it.month).put("note", it.note).put("c", it.createdAt) }))
     j.put("res", JSONArray(b.res.map { JSONObject().put("id", it.id).put("kind", it.kind).put("amount", it.amount)
@@ -237,7 +237,7 @@ suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
     each("subs") { o -> subs.add(SubscriberE(o.getString("id"), o.optInt("serial"), o.getString("name"), o.optString("phone"),
         o.optInt("amps"), o.optString("type"), o.optString("note"), o.optLong("c", now), now, null, true,
         token = o.optString("token"), boardId = o.optString("board"), fuseId = o.optString("fuse"),
-        fixedAmount = o.optLong("fixed", 0), giftAmps = o.optInt("gift", 0))) }
+        fixedAmount = o.optLong("fixed", 0), giftAmps = o.optInt("gift", 0), isFree = o.optBoolean("free", false))) }
     each("prices") { o -> prices.add(AmpPriceE(o.getString("id"), o.getString("type"), o.getString("date"), o.getLong("price"), now, null, true)) }
     each("pays") { o -> pays.add(PaymentE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
     each("res") { o -> res.add(ResourceE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
@@ -260,6 +260,7 @@ fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Un
     var info by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     val bookNow by rememberUpdatedState(book)
+    var csvKind by remember { mutableStateOf("subs") }
     DisposableEffect(Unit) {
         FilePick.cb = { uri ->
             busy = true; err = ""; info = ""; result = null
@@ -287,7 +288,33 @@ fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Un
                 } catch (e: Exception) { err = "تعذّر حفظ الملف" }
             }
         }
-        onDispose { FilePick.cb = null; FilePick.save = null }
+        FilePick.csv = { uri ->
+            scope.launch {
+                try {
+                    val b = bookNow
+                    fun q(x: String) = "\"" + x.replace("\"", "\"\"") + "\""
+                    val sb = StringBuilder("\uFEFF")
+                    if (csvKind == "subs") {
+                        sb.append("رقم الجوزة,الاسم,الهاتف,الأمبير,أمبير هدية,الاشتراك,البورد,الفيز,مبلغ شهري ثابت,مجاني,الدين\n")
+                        b.subs.sortedBy { it.serial }.forEach { s ->
+                            sb.append(listOf(s.serial.toString(), q(s.name), q(s.phone), s.amps.toString(), s.giftAmps.toString(), q(b.typeName(s)),
+                                q(b.boards.firstOrNull { it.id == s.boardId }?.name ?: ""), q(b.fuses.firstOrNull { it.id == s.fuseId }?.name ?: ""),
+                                s.fixedAmount.toString(), if (s.isFree) "نعم" else "", b.debtTotal(s).toString()).joinToString(",")).append("\n")
+                        }
+                    } else {
+                        val kinds = mapOf("fuel" to "كاز", "maintenance" to "صيانة", "expense" to "مصروفات", "salary" to "رواتب", "other" to "أخرى")
+                        sb.append("التاريخ,الشهر,النوع,المبلغ,ملاحظة\n")
+                        b.res.sortedBy { it.createdAt }.forEach { r ->
+                            sb.append(listOf(java.text.SimpleDateFormat("yyyy/MM/dd", Locale.US).format(r.createdAt), r.month, q(kinds[r.kind] ?: r.kind),
+                                r.amount.toString(), q(r.note)).joinToString(",")).append("\n")
+                        }
+                    }
+                    withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(sb.toString().toByteArray(Charsets.UTF_8)) } }
+                    info = "تم حفظ الملف"
+                } catch (e: Exception) { err = "تعذّر حفظ الملف" }
+            }
+        }
+        onDispose { FilePick.cb = null; FilePick.save = null; FilePick.csv = null }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         PageTop("النسخ الاحتياطي", onBack)
@@ -321,6 +348,26 @@ fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Un
                         val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(android.content.Intent.CATEGORY_OPENABLE); type = "*/*" }
                         (ctx as? android.app.Activity)?.startActivityForResult(i, PICK_BACKUP_CODE)
                     }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp), enabled = !busy) { Text("اختيار ملف النسخة", fontWeight = FontWeight.Bold) }
+                }
+            }
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("📤", fontSize = 34.sp)
+                    Text("تصدير إلى ملف جدول", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("ملف يفتح في إكسل: قائمة المشتركين أو المصروفات.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("subs" to "المشتركون", "res" to "المصروفات").forEach { (k, label) ->
+                            OutlinedButton({
+                                csvKind = k
+                                val i = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                                    addCategory(android.content.Intent.CATEGORY_OPENABLE); type = "text/csv"
+                                    putExtra(android.content.Intent.EXTRA_TITLE, "GeneratorPlus_${k}_" + java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date()) + ".csv")
+                                }
+                                (ctx as? android.app.Activity)?.startActivityForResult(i, SAVE_CSV_CODE)
+                            }, Modifier.weight(1f), shape = RoundedCornerShape(25.dp)) { Text(label, fontWeight = FontWeight.Bold) }
+                        }
+                    }
                 }
             }
             if (busy) Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {

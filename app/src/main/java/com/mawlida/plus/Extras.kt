@@ -60,6 +60,8 @@ object LocalPrefs {
     fun setAccName(c: Context, v: String) = sp(c).edit().putString("acc_name", v).apply()
     fun autoSync(c: Context) = sp(c).getBoolean("auto_sync", true)
     fun setAutoSync(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_sync", v).apply()
+    fun autoPrint(c: Context) = sp(c).getBoolean("auto_print", false)
+    fun setAutoPrint(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_print", v).apply()
     fun waOn(c: Context) = sp(c).getBoolean("wa_on", true)
     fun setWaOn(c: Context, v: Boolean) = sp(c).edit().putBoolean("wa_on", v).apply()
     /** Which lines the receipt prints (all on by default). */
@@ -463,4 +465,14 @@ suspend fun restoreBackup(ctx: Context, dao: AppDao, j: JSONObject): String {
         if (o.getString("id") !in ex) { dao.put(WalletE(o.getString("id"), o.getString("kind"), o.getLong("amount"),
             o.optString("note"), o.optLong("c", now), now, null, true)); n++ } }
     return if (n == 0) "لا يوجد جديد للاستعادة" else "تمت استعادة $n عنصر"
+}
+
+
+/** Prints the receipt right after a payment when the owner turned this on in the settings. */
+suspend fun autoPrintReceipt(ctx: Context, b: Book, s: SubscriberE, amount: Long, month: String) {
+    if (!LocalPrefs.autoPrint(ctx)) return
+    val r = printText(ctx, receiptText(ctx, "مولدة بلس", s.name, money(amount), monthLabel(month),
+        serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, month), debt = (b.debtTotal(s) - amount).coerceAtLeast(0)),
+        qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+    android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
 }

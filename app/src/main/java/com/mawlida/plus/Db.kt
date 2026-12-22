@@ -28,7 +28,8 @@ data class SubscriberE(
     @ColumnInfo(defaultValue = "''") val boardId: String = "",
     @ColumnInfo(defaultValue = "''") val fuseId: String = "",
     @ColumnInfo(defaultValue = "0") val fixedAmount: Long = 0,
-    @ColumnInfo(defaultValue = "0") val giftAmps: Int = 0
+    @ColumnInfo(defaultValue = "0") val giftAmps: Int = 0,
+    @ColumnInfo(defaultValue = "0") val isFree: Boolean = false
 )
 
 @Entity(tableName = "payments")
@@ -233,7 +234,7 @@ interface AppDao {
 }
 
 
-@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class, OpsE::class, AmpPriceE::class, DebtE::class, BoardE::class, FuseE::class], version = 8, exportSchema = false)
+@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class, OpsE::class, AmpPriceE::class, DebtE::class, BoardE::class, FuseE::class], version = 9, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -241,8 +242,13 @@ abstract class AppDb : RoomDatabase() {
         // One database file per account, so two accounts on one phone never mix data.
         fun open(ctx: Context, userId: String): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "gp_$userId.db")
-                .addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6, M6_7, M7_8).build()
+                .addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6, M6_7, M7_8, M8_9).build()
 
+        private val M8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `subscribers` ADD COLUMN `isFree` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
         private val M7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `subscribers` ADD COLUMN `fixedAmount` INTEGER NOT NULL DEFAULT 0")
