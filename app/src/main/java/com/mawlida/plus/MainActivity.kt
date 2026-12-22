@@ -158,11 +158,8 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 screen = Screen.Auth
                 return
             }
-            if (!license.isValid()) {
-                // An accountant works under the owner's subscription, so their own trial ending must not lock them out.
-                val acc = try { api.myAccountantInfo() } catch (e: Exception) { null }
-                if (acc == null || !acc.optBoolean("active", true)) { screen = Screen.Locked(settings); return }
-            }
+            // For an accountant this is the owner's license (read-only), so the accountant follows the owner's subscription.
+            if (!license.isValid()) { screen = Screen.Locked(settings); return }
             screen = Screen.Home(api.myProfile(), license, settings)
             scope.launch {
                 try { pushTokenOrNull()?.let { api.registerDevice(it) } } catch (e: Exception) { }
