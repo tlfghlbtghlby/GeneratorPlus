@@ -67,7 +67,7 @@ object LocalPrefs {
     fun setRf(c: Context, k: String, v: Boolean) = sp(c).edit().putBoolean("rf_$k", v).apply()
 }
 
-const val STATEMENT_URL = "https://tlfghlbtghlby.github.io/policy/generatorplus/s.html?t="
+const val STATEMENT_URL = "https://generatorplus-statement.vercel.app/s?t="
 
 fun shareText(ctx: Context, text: String) {
     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "مشاركة")
