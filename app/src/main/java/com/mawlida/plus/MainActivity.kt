@@ -370,7 +370,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                         Text("لدي رمز محاسب", fontSize = 14.sp)
                     }
                     if (acc) {
-                        Text("أدخل الرمز الذي أعطاك إياه صاحب المولدة فقط. يُستعمل مرة واحدة ويربط هذا الجهاز بحسابك تلقائياً.",
+                        Text("أدخل الرمز الذي أعطاك إياه صاحب المولدة فقط. رمز ثابت يمكنك استخدامه على أكثر من جهاز، ولا يتغيّر إلا إذا غيّره صاحب المولدة.",
                             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         OutlinedTextField(accCode, {
                             accCode = it.uppercase().filter { c -> c in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" }.take(16)
