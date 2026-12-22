@@ -1,5 +1,7 @@
 package com.mawlida.plus
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,7 +46,20 @@ data class RemoteSettings(
 )
 
 /** Process-wide identity of the signed-in login (used by the wallet to tell who collected a payment). */
-object Me { var id = ""; var owner = ""; var accountant = false; var api: Api? = null }
+object Me {
+    var id = ""; var owner = ""; var accountant = false; var api: Api? = null
+    /** What the owner allowed this accountant to do (empty set for owners, who can do everything). */
+    var perms by androidx.compose.runtime.mutableStateOf(setOf<String>())
+    fun can(k: String) = !accountant || k in perms
+}
+
+val ACC_PERMS = listOf(
+    "pay" to "تسجيل التسديدات",
+    "wallet" to "رؤية المحفظة",
+    "stats" to "رؤية الإحصائيات",
+    "phones" to "رؤية أرقام هواتف المشتركين",
+    "wa" to "إرسال رسائل الوتساب"
+)
 
 class Api(ctx: Context) {
     init { Me.api = this }
@@ -199,7 +214,19 @@ class Api(ctx: Context) {
     // ----- accountants -----
     suspend fun myAccountantInfo(): JSONObject? {
         val t = call("POST", rest("rpc/my_accountant_info"), "{}").trim()
-        return if (t.isEmpty() || t == "null") null else JSONObject(t)
+        val o = if (t.isEmpty() || t == "null") null else JSONObject(t)
+        o?.optJSONObject("perms")?.let { applyPerms(it) }
+        return o
+    }
+    fun applyPerms(p: JSONObject) {
+        Me.perms = ACC_PERMS.map { it.first }.filter { p.optBoolean(it, false) }.toSet()
+        prefs.edit().putString("acc_perms", p.toString()).apply()
+    }
+    fun loadSavedPerms() {
+        try { prefs.getString("acc_perms", null)?.let { applyPerms(JSONObject(it)) } } catch (e: Exception) { }
+    }
+    suspend fun setAccountantPerms(id: String, perms: JSONObject) {
+        call("PATCH", rest("accountant_links?accountant_id=eq.$id"), JSONObject().put("perms", perms).toString(), prefer = "return=minimal")
     }
     suspend fun createInvite(name: String): String =
         call("POST", rest("rpc/create_accountant_invite"), JSONObject().put("p_name", name).toString()).trim().trim('"')

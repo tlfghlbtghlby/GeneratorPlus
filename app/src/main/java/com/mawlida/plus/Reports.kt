@@ -57,7 +57,7 @@ fun ReportsDialog(b: Book, onClose: () -> Unit) {
     val avgPrice = if (b.paidAmps > 0) b.totalDue / b.paidAmps else 0L
     val ratio = if (b.totalDue > 0) (b.totalPaid * 100 / b.totalDue).toInt() else 0
 
-    AlertDialog(
+    AlertDialog(scroll = false, 
         onDismissRequest = onClose,
         title = { Text("تقرير ${monthLabel(b.month)}") },
         text = {

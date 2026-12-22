@@ -57,6 +57,7 @@ fun SettingsTab(
         "printer" -> { PrinterPage({ page = "" }, { page = "design" }, scope); return }
         "design" -> { ReceiptDesignPage { page = "printer" }; return }
         "other" -> { OtherSettingsPage { page = "" }; return }
+        "font" -> { FontPage { page = "" }; return }
         "log" -> { LogPage { page = "" }; return }
         "restore" -> { RestorePage(book, dao, scope) { page = "" }; return }
         "license" -> { LicensePage(s, { page = "" }, onRefresh); return }
@@ -119,9 +120,11 @@ fun SettingsTab(
             SGroup("تخصيص") {
                 SRow("🏭", "اسم المولدة") { genSheet = true }
                 SRow("🖨", "إعدادات الطابعة") { page = "printer" }
+                SRow("🔤", "الخط") { page = "font" }
                 SRow("⚙️", "اعدادات اخرى", last = true) { page = "other" }
             }
         } else {
+            SGroup("تخصيص") { SRow("🔤", "الخط", last = true) { page = "font" } }
             Spacer(Modifier.height(12.dp))
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {

@@ -229,7 +229,7 @@ fun OwnerShell(
 
     val all = listOf(1 to ("👥" to "قائمة المشتركين"), 0 to ("📊" to "الإحصائيات"),
         3 to ("🛠" to "الموارد"), 4 to ("⚙️" to "الإعدادات"))
-    val shown = if (limited) all.filter { it.first != 3 } else all
+    val shown = if (limited) all.filter { it.first != 3 && (it.first != 0 || Me.can("stats")) } else all
     val items = shown.map { it.second }
     val curTab = shown.getOrNull(tab)?.first ?: 0
     Scaffold(
@@ -246,7 +246,7 @@ fun OwnerShell(
             when (curTab) {
                 0 -> StatsTab(s, book, month, { month = it }, limited, alerts,
                     dues = { DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited) },
-                    wallet = { WalletPage(book, dao, scope) })
+                    wallet = { if (Me.can("wallet")) WalletPage(book, dao, scope) })
                 1 -> SubscribersTab(book, dao, scope, readOnly = limited)
                 3 -> FinanceTab(book, month, { month = it }, dao, scope)
                 else -> SettingsTab(api, s, mode, onMode, onRefresh, onLogout, limited, book, dao, scope, sync)
@@ -427,17 +427,17 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
             item { Text("غير المسددين (${unpaid.size}) • ${money(b.totalLeft)}", fontWeight = FontWeight.Bold) }
             if (unpaid.isEmpty()) item { Text("لا توجد مبالغ متبقية لهذا الشهر", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(unpaid, key = { "u" + it.id }) { s ->
-                Card(Modifier.fillMaxWidth().clickable { paying = s }, shape = RoundedCornerShape(16.dp),
+                Card(Modifier.fillMaxWidth().clickable(enabled = Me.can("pay")) { paying = s }, shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("${s.serial}. ${s.name}", fontWeight = FontWeight.Bold)
                             Text("المتبقي ${money(b.left(s))}", fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
                         }
-                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx)) TextButton({
+                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && Me.can("wa")) TextButton({
                             openLink(ctx, waLink(s.phone, reminderText(ctx, s.name, money(b.left(s)), monthLabel(month))))
                         }) { Text("تذكير") }
-                        Button({ paying = s }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("دفعة") }
+                        if (Me.can("pay")) Button({ paying = s }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("دفعة") }
                     }
                 }
             }
@@ -669,7 +669,7 @@ fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
         res.forEach { x -> add(Triple("مصروف ${kindLabel(x.kind)} ${money(x.amount)}", x.note, { dao.restoreResource(x.id, System.currentTimeMillis()) })) }
         wal.forEach { x -> add(Triple((if (x.kind == "deposit") "إيداع " else "سحب ") + money(x.amount), x.note, { dao.restoreWallet(x.id, System.currentTimeMillis()) })) }
     }
-    AlertDialog(
+    AlertDialog(scroll = false, 
         onDismissRequest = onClose,
         title = { Text("سلة المحذوفات") },
         text = {

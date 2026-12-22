@@ -119,7 +119,7 @@ fun ColumnScope.WalletSection(b: Book, dao: AppDao, scope: CoroutineScope) {
     // ----- pickers -----
     if (picker == "acc") {
         val ids = (listOf("") + names.keys + all.map { it.acc }).distinct()
-        AlertDialog(onDismissRequest = { picker = "" }, title = { Text("المحاسب") },
+        AlertDialog(scroll = false, onDismissRequest = { picker = "" }, title = { Text("المحاسب") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 ids.forEach { id -> TextButton({ accFilter = id; picker = "" }, Modifier.fillMaxWidth()) {
                     Text(nm(id) + "  •  " + money(balances[id] ?: 0L), Modifier.fillMaxWidth()) } }
@@ -130,7 +130,7 @@ fun ColumnScope.WalletSection(b: Book, dao: AppDao, scope: CoroutineScope) {
         confirmButton = { TextButton({ picker = "" }) { Text("إغلاق") } })
     if (picker == "log") {
         val log = all.filter { it.type == "settle" }
-        AlertDialog(onDismissRequest = { picker = "" }, title = { Text("سجل التحاسب") },
+        AlertDialog(scroll = false, onDismissRequest = { picker = "" }, title = { Text("سجل التحاسب") },
             text = {
                 if (log.isEmpty()) Text("لا يوجد سجل بعد")
                 else LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -188,7 +188,7 @@ fun ColumnScope.WalletSection(b: Book, dao: AppDao, scope: CoroutineScope) {
         dismissButton = { TextButton({ sStep = 0 }) { Text("إلغاء") } })
     if (sStep == 2) {
         val ids = (listOf("") + names.keys + all.map { it.acc }).distinct()
-        AlertDialog(onDismissRequest = { sStep = 0 }, title = { Text("تحاسب مع") },
+        AlertDialog(scroll = false, onDismissRequest = { sStep = 0 }, title = { Text("تحاسب مع") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 ids.forEach { id ->
                     val bal = balances[id] ?: 0L

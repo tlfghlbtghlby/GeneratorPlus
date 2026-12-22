@@ -249,3 +249,42 @@ fun LicensePage(s: Screen.Home, onBack: () -> Unit, onRefresh: () -> Unit) {
         }
     }
 }
+
+
+@Composable
+fun FontPage(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    BackHandler { onBack() }
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        PageTop("الخط", onBack)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("معاينة", fontWeight = FontWeight.Bold)
+                    Text("مولدة بلس - إدارة المشتركين والتسديد بسهولة", fontSize = 18.sp)
+                    Text("المبلغ: 1,250,000 د.ع  ·  الأمبير: 12", fontSize = 15.sp)
+                }
+            }
+            Text("حجم الخط: ${(FontState.scale * 100).toInt()}%", fontWeight = FontWeight.Bold)
+            Slider(FontState.scale, { FontState.scale = (Math.round(it * 20) / 20f); FontState.save(ctx) },
+                valueRange = 0.8f..1.5f, steps = 13)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("خط عريض", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                Switch(FontState.bold, { FontState.bold = it; FontState.save(ctx) })
+            }
+            Text("نوع الخط", fontWeight = FontWeight.Bold)
+            FontState.families.forEach { (k, label) ->
+                Card(Modifier.fillMaxWidth().clickable { FontState.family = k; FontState.save(ctx) }, shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = if (FontState.family == k) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(FontState.family == k, { FontState.family = k; FontState.save(ctx) })
+                        Text(label, fontSize = 16.sp)
+                    }
+                }
+            }
+            OutlinedButton({ FontState.reset(ctx) }, Modifier.fillMaxWidth()) { Text("إعادة الخط للوضع الافتراضي") }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}

@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -98,7 +97,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             oldHandler?.uncaughtException(t, e)
         }
         val api = Api(applicationContext)
+        api.loadSavedPerms()
         val themePrefs = ThemePrefs(applicationContext)
+        FontState.load(applicationContext)
         ensureChannel(applicationContext)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -561,7 +562,7 @@ fun NotesDialog(
 ) {
     val ctx = LocalContext.current
     val df = remember { java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US) }
-    AlertDialog(
+    AlertDialog(scroll = false, 
         onDismissRequest = onClose,
         title = { Text("الإشعارات") },
         text = {

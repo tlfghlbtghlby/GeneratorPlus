@@ -87,7 +87,7 @@ fun ToolDialogs(dlg: String, setDlg: (String) -> Unit, book: Book, api: Api, dao
         "acc" -> AccountantsDialog(api, dao, book, scope) { setDlg("") }
         "log" -> {
             val rows = remember { ActLog.all(ctx) }
-            AlertDialog(onDismissRequest = { setDlg("") }, title = { Text("سجل النشاط") },
+            AlertDialog(scroll = false, onDismissRequest = { setDlg("") }, title = { Text("سجل النشاط") },
                 text = {
                     if (rows.isEmpty()) Text("لا توجد عمليات مسجلة بعد")
                     else LazyColumn(Modifier.heightIn(max = 380.dp)) {
@@ -363,6 +363,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
+    var permFor by remember { mutableStateOf("") }
     fun handIn(id: String) = book.walletRows(Me.owner).filter { it.acc == id }.sumOf { it.signed }
     fun load() = scope.launch {
         try {
@@ -392,10 +393,11 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                 }
                 if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 if (links.isNotEmpty()) Text("المحاسبون الحاليون", fontWeight = FontWeight.Bold)
-                LazyColumn(Modifier.heightIn(max = 220.dp)) {
-                    items(links) { o ->
-                        val id = o.getString("accountant_id")
-                        val on = o.optBoolean("active", true)
+                links.forEach { o ->
+                    val id = o.getString("accountant_id")
+                    val on = o.optBoolean("active", true)
+                    val pm = o.optJSONObject("perms") ?: JSONObject()
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(o.optString("name"), fontWeight = FontWeight.Bold)
@@ -404,13 +406,32 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                                 Text("في محفظته: " + money(inHand), fontSize = 12.sp, fontWeight = FontWeight.Bold,
                                     color = if (inHand > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                                            TextButton({
+                            TextButton({ permFor = if (permFor == id) "" else id }) { Text("الصلاحيات", fontSize = 13.sp) }
+                            TextButton({
                                 scope.launch {
                                     try { api.setAccountantActive(id, !on); load() } catch (e: Exception) { msg = "تعذر التحديث" }
                                 }
                             }) { Text(if (on) "إيقاف" else "تفعيل", color = if (on) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
                         }
+                        if (permFor == id) {
+                            ACC_PERMS.forEach { (k, label) ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(label, Modifier.weight(1f), fontSize = 14.sp)
+                                    Switch(pm.optBoolean(k, false), { v ->
+                                        val np = JSONObject(pm.toString()).put(k, v)
+                                        o.put("perms", np)
+                                        links = links.toList()
+                                        scope.launch {
+                                            try { api.setAccountantPerms(id, np); msg = "" } catch (e: Exception) { msg = "تعذر حفظ الصلاحية"; load() }
+                                        }
+                                    })
+                                }
+                            }
+                            Text("تسجيل التسديدات تُفرض من الخادم نفسه، والبقية تُخفى من واجهة المحاسب. لا يستطيع المحاسب الحذف ولا التعديل في أي حال.",
+                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
+                    HorizontalDivider()
                 }
             }
         },

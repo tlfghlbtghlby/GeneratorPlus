@@ -115,11 +115,11 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                         if (s.isFree) InfoRow("🆓", "نوع الاشتراك", "مجاني")
                         if (s.fixedAmount > 0) InfoRow("💵", "مبلغ شهري ثابت", money(s.fixedAmount))
                         InfoRow("🧩", "الاشتراك", type?.name ?: "—")
-                        if (s.phone.isNotBlank()) InfoRow("📞", "الهاتف", s.phone)
+                        if (s.phone.isNotBlank() && Me.can("phones")) InfoRow("📞", "الهاتف", s.phone)
                         InfoRow("📋", "حالة الاشتراك", "مفعل", Color(0xFF4CAF50))
                         InfoRow("📅", "تاريخ الاشتراك", date)
                         if (s.note.isNotBlank()) InfoRow("📝", "ملاحظة", s.note)
-                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx)) {
+                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && Me.can("wa")) {
                             Spacer(Modifier.height(10.dp))
                             Button({ openLink(ctx, waLink(s.phone, reminderText(ctx, s.name, money(b.debtTotal(s)), monthLabel(b.month)))) },
                                 Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
@@ -165,7 +165,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                 ActionCard(if (d.manualId != null) "✍" else "📅", showDate(d.month),
                     "المتبقي ${money(d.left)}" + (if (d.paid > 0) " • مسدد ${money(d.paid)}" else "") + (if (d.note.isNotBlank()) " • ${d.note}" else ""),
                     button = "تسديد", danger = true) {
-                    if (!readOnly) { if (d.manualId != null) debtOpt = d else payFor = d }
+                    if (!readOnly) { if (d.manualId != null) debtOpt = d else if (Me.can("pay")) payFor = d }
                 }
             }
             item { Spacer(Modifier.height(4.dp)); Text("سجل التسديد", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
