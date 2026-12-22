@@ -83,7 +83,11 @@ fun OwnerShell(
     onRefresh: () -> Unit, onLogout: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val db = remember(api.userId) { AppDb.open(ctx, api.userId ?: "local") }
+    val rolePrefs = remember { ctx.getSharedPreferences("gp_role", android.content.Context.MODE_PRIVATE) }
+    var accOwner by remember(api.userId) { mutableStateOf(rolePrefs.getString("acc_" + api.userId, null)) }
+    api.dataOwner = accOwner
+    val limited = accOwner != null
+    val db = remember(api.userId, limited) { AppDb.open(ctx, (api.userId ?: "local") + if (limited) "_acc" else "") }
     DisposableEffect(db) { onDispose { db.close() } }
     val dao = db.dao()
     val scope = rememberCoroutineScope()
@@ -97,14 +101,26 @@ fun OwnerShell(
     var tab by remember { mutableStateOf(0) }
     val book = remember(types, subs, pays, res, wallet, month) { Book(types, subs, pays, month, res, wallet) }
 
-    val sync = remember(db) { SyncEngine(api, dao, ctx) }
+    val ops by dao.ops().collectAsState(initial = emptyList())
+    val alerts = remember(ops) { if (limited) emptyList() else opsAlerts(ctx, ops) }
+    val sync = remember(db) { SyncEngine(api, dao, ctx, limited) }
     val dirty by dao.dirtyCount().collectAsState(initial = 0)
 
     // First sync, then the default subscription types (only if the account truly has none),
     // then a periodic sync while the app is open.
     LaunchedEffect(sync) {
+        // Find out first whether this login works for an owner as an accountant.
+        try {
+            val info = api.myAccountantInfo()
+            val o = if (info != null && info.optBoolean("active", true)) info.getString("owner_id") else null
+            if (o != accOwner) {
+                rolePrefs.edit().apply { if (o == null) remove("acc_" + api.userId) else putString("acc_" + api.userId, o) }.apply()
+                accOwner = o
+                return@LaunchedEffect
+            }
+        } catch (e: Exception) { }
         sync.run()
-        if (sync.state.value.lastOk > 0 && dao.typeCount() == 0) {
+        if (!limited && sync.state.value.lastOk > 0 && dao.typeCount() == 0) {
             val now = System.currentTimeMillis()
             listOf("عادي", "ذهبي", "تجاري").forEach { dao.put(SubTypeE(newId(), it, 0, now, null, true)) }
         }
@@ -122,7 +138,11 @@ fun OwnerShell(
         onDispose { try { cm.unregisterNetworkCallback(cb) } catch (e: Exception) { } }
     }
 
-    val items = listOf("🏠" to "الرئيسية", "👥" to "المشتركون", "🧾" to "المستحقات", "💰" to "المالية", "⚙️" to "المزيد")
+    val all = listOf(0 to ("🏠" to "الرئيسية"), 1 to ("👥" to "المشتركون"), 2 to ("🧾" to "المستحقات"),
+        3 to ("💰" to "المالية"), 4 to ("⚙️" to "المزيد"))
+    val shown = if (limited) all.filter { it.first != 3 } else all
+    val items = shown.map { it.second }
+    val curTab = shown.getOrNull(tab)?.first ?: 0
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -134,15 +154,18 @@ fun OwnerShell(
         }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (tab) {
-                0 -> DashboardTab(s, book, month, { month = it })
-                1 -> SubscribersTab(book, dao, scope)
-                2 -> DuesTab(book, month, { month = it }, dao, scope)
+            when (curTab) {
+                0 -> DashboardTab(s, book, month, { month = it }, limited, alerts)
+                1 -> SubscribersTab(book, dao, scope, readOnly = limited)
+                2 -> DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited)
                 3 -> FinanceTab(book, month, { month = it }, dao, scope)
-                else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout, syncSlot = {
+                else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout, limited = limited, syncSlot = {
                     SyncCard(sync)
-                    RecycleButton(book, dao, scope)
-                    ToolsSection(book, api, dao, scope)
+                    if (!limited) {
+                        RecycleButton(book, dao, scope)
+                        ToolsSection(book, api, dao, scope, onLinked = { o ->
+                            rolePrefs.edit().putString("acc_" + api.userId, o).apply(); accOwner = o; tab = 0 })
+                    }
                 })
             }
         }
@@ -185,7 +208,7 @@ fun Screen2(title: String, content: @Composable ColumnScope.() -> Unit) {
 // ---------- dashboard ----------
 
 @Composable
-fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Unit) {
+fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Unit, limited: Boolean = false, alerts: List<String> = emptyList()) {
     val name = s.profile?.generatorName?.ifBlank { "مولدتي" } ?: "مولدتي"
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -193,6 +216,11 @@ fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Un
             if (s.license.plan == "trial")
                 Text("التجربة المجانية: المتبقي ${s.license.daysLeft()} يوماً", fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(alerts) { a ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Text(a, Modifier.padding(14.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
         }
         item { MonthBar(month, onMonth) }
         item {
@@ -208,14 +236,14 @@ fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Un
             }
         }
         item { StatCard("المتبقي", money(b.totalLeft), Modifier.fillMaxWidth(), accent = true) }
-        item {
+        if (!limited) item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatCard("المصروفات", money(b.totalExpenses), Modifier.weight(1f))
                 StatCard("الصافي", money(b.net), Modifier.weight(1f), accent = true)
             }
         }
-        item { StatCard("رصيد المحفظة", money(b.walletBalance), Modifier.fillMaxWidth()) }
-        item { ReportsButton(b) }
+        if (!limited) item { StatCard("رصيد المحفظة", money(b.walletBalance), Modifier.fillMaxWidth()) }
+        if (!limited) item { ReportsButton(b) }
         item {
             val ratio = if (b.totalDue > 0) (b.totalPaid.toFloat() / b.totalDue).coerceIn(0f, 1f) else 0f
             Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -241,7 +269,7 @@ fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Un
 // ---------- subscribers ----------
 
 @Composable
-fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, readOnly: Boolean = false) {
     val ctxA = androidx.compose.ui.platform.LocalContext.current
     var q by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<SubscriberE?>(null) }
@@ -253,7 +281,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
             label = { Text("بحث بالاسم أو الرقم أو الهاتف") })
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!readOnly) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ adding = true }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("+ إضافة مشترك") }
             OutlinedButton({ showTypes = true }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("أنواع الاشتراك") }
         }
@@ -261,7 +289,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
         if (list.isEmpty()) Text("لا يوجد مشتركون بعد", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(list, key = { it.id }) { s ->
-                Card(Modifier.fillMaxWidth().clickable { editing = s }, shape = RoundedCornerShape(16.dp),
+                Card(Modifier.fillMaxWidth().clickable(enabled = !readOnly) { editing = s }, shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)),
@@ -273,6 +301,9 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
                             Text(s.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             Text("${s.amps} أمبير • ${b.typeName(s)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if (s.token.isNotEmpty()) TextButton({
+                            shareText(ctxA, "رابط كشف حسابك ودفعاتك: " + STATEMENT_URL + s.token)
+                        }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("رابط", fontSize = 13.sp) }
                         Text(money(b.due(s)), fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
                     }
                 }
@@ -393,7 +424,7 @@ fun TypesDialog(types: List<SubTypeE>, dao: AppDao, scope: kotlinx.coroutines.Co
 // ---------- dues and payments ----------
 
 @Composable
-fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, canDelete: Boolean = true) {
     val ctx = LocalContext.current
     var paying by remember { mutableStateOf<SubscriberE?>(null) }
     val unpaid = b.active.filter { b.left(it) > 0 }.sortedByDescending { b.left(it) }
@@ -430,9 +461,9 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
                             Text(money(p.amount) + if (p.note.isNotBlank()) " • ${p.note}" else "", fontSize = 13.sp)
                         }
                         TextButton({ scope.launch {
-                            val r = printText(ctx, receiptText(ctx, "مولدة بلس", byId[p.subscriberId]?.name ?: "", money(p.amount), monthLabel(month)))
+                            val r = printText(ctx, receiptText(ctx, "مولدة بلس", byId[p.subscriberId]?.name ?: "", money(p.amount), monthLabel(month)), qr = byId[p.subscriberId]?.token?.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
                             android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show() } }) { Text("طباعة") }
-                        TextButton({ guard(ctx, "حذف دفعة") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دفعة ${money(p.amount)}") } }) {
+                        if (canDelete) TextButton({ guard(ctx, "حذف دفعة") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دفعة ${money(p.amount)}") } }) {
                             Text("حذف", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -491,13 +522,13 @@ fun FinanceTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, s
     var section by remember { mutableStateOf(0) }
     Screen2("المالية") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("المصروفات", "المحفظة").forEachIndexed { i, t ->
+            listOf("المصروفات", "المحفظة", "التشغيل").forEachIndexed { i, t ->
                 if (section == i) Button({ section = i }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text(t) }
                 else OutlinedButton({ section = i }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text(t) }
             }
         }
         Spacer(Modifier.height(8.dp))
-        if (section == 0) ResourcesSection(b, month, onMonth, dao, scope) else WalletSection(b, dao, scope)
+        when (section) { 0 -> ResourcesSection(b, month, onMonth, dao, scope); 1 -> WalletSection(b, dao, scope); else -> OpsSection(dao, scope) }
     }
 }
 

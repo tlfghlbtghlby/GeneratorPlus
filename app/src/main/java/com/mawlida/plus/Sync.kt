@@ -24,8 +24,13 @@ class SyncState(val running: Boolean = false, val lastOk: Long = 0, val error: S
  * background. Changes made elsewhere are fetched by "updated_at" with a small overlap. Rows that keep
  * failing are skipped after a few tries; the "sync now" button gives them another chance.
  */
-class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
-    private val prefs = ctx.getSharedPreferences("sync_${api.userId}", Context.MODE_PRIVATE)
+class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, private val limited: Boolean = false) {
+    private val prefs = ctx.getSharedPreferences("sync_${api.userId}" + if (limited) "_acc" else "", Context.MODE_PRIVATE)
+    init {
+        // Subscribers got a public link code later: re-read them once so older rows receive it.
+        if (!prefs.getBoolean("tok_v1", false)) prefs.edit().remove("cursor_subscribers").putBoolean("tok_v1", true).apply()
+    }
+    private val owner0 get() = api.dataOwner ?: api.userId
     private val mutex = Mutex()
     val state = MutableStateFlow(SyncState(lastOk = prefs.getLong("lastOk", 0)))
 
@@ -47,7 +52,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
         if (api.userId == null || !mutex.tryLock()) return
         try {
             state.value = SyncState(true, state.value.lastOk, "")
-            if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts() }
+            if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts(); dao.resetOpsAttempts() }
             push()
             pushMore()
             pull()
@@ -65,7 +70,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
     private fun offline(e: ApiException) = e.message?.startsWith("تعذر الاتصال") == true
 
     private suspend fun push() {
-        val owner = api.userId ?: return
+        val owner = owner0 ?: return
         for (t in dao.dirtyTypes(MAX_TRIES)) try {
             if (!t.pushed) api.insertRow("sub_types", JSONObject().put("id", t.id).put("owner_id", owner)
                 .put("name", t.name).put("amp_price", t.ampPrice))
@@ -95,13 +100,20 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
     }
 
     private suspend fun pushMore() {
-        val owner = api.userId ?: return
+        val owner = owner0 ?: return
         for (r in dao.dirtyRes(MAX_TRIES)) try {
             if (!r.pushed) api.insertRow("resources", JSONObject().put("id", r.id).put("owner_id", owner)
                 .put("kind", r.kind).put("amount", r.amount).put("month", r.month + "-01").put("note", r.note))
             if (r.pushed || r.deletedAt != null) api.patchRow("resources", r.id, JSONObject().put("deleted_at", isoOrNull(r.deletedAt)))
             dao.resPushed(r.id); dao.resClean(r.id, r.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.resFail(r.id) }
+
+        for (e in dao.dirtyOps(MAX_TRIES)) try {
+            if (!e.pushed) api.insertRow("ops_entries", JSONObject().put("id", e.id).put("owner_id", owner)
+                .put("kind", e.kind).put("value", e.value).put("note", e.note))
+            if (e.pushed || e.deletedAt != null) api.patchRow("ops_entries", e.id, JSONObject().put("deleted_at", isoOrNull(e.deletedAt)))
+            dao.opsPushed(e.id); dao.opsClean(e.id, e.updatedAt)
+        } catch (x: ApiException) { if (offline(x)) throw x; dao.opsFail(e.id) }
 
         for (w in dao.dirtyWal(MAX_TRIES)) try {
             if (!w.pushed) api.insertRow("wallet_entries", JSONObject().put("id", w.id).put("owner_id", owner)
@@ -147,7 +159,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
                 Math.round(o.optDouble("amps", 0.0)).toInt(),
                 if (o.isNull("sub_type_id")) "" else o.getString("sub_type_id"),
                 o.optString("notes", ""), api.parseServerTime(o.getString("created_at")),
-                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0, o.optString("public_token", "")))
         }
         pullTable("payments") { o ->
             val id = o.getString("id")
@@ -163,6 +175,13 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context) {
             dao.put(ResourceE(id, o.getString("kind"), o.optDouble("amount", 0.0).toLong(), o.getString("month").take(7),
                 o.optString("note", ""), api.parseServerTime(o.getString("created_at")),
                 api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+        }
+        pullTable("ops_entries") { o ->
+            val id = o.getString("id")
+            if (dao.getOps(id)?.dirty == true) return@pullTable
+            dao.put(OpsE(id, o.getString("kind"), o.optDouble("value", 0.0), o.optString("note", ""),
+                api.parseServerTime(o.getString("created_at")), api.parseServerTime(o.getString("updated_at")),
+                del(o), false, true, 0))
         }
         pullTable("wallet_entries") { o ->
             val id = o.getString("id")

@@ -50,8 +50,17 @@ object LocalPrefs {
     fun setPrinter(c: Context, v: String) = sp(c).edit().putString("printer", v).apply()
     fun getLog(c: Context) = sp(c).getString("act_log", "[]") ?: "[]"
     fun setLog(c: Context, v: String) = sp(c).edit().putString("act_log", v).apply()
+    fun serviceInterval(c: Context) = sp(c).getInt("service_hours", 100)
+    fun setServiceInterval(c: Context, v: Int) = sp(c).edit().putInt("service_hours", v).apply()
     fun receiptFooter(c: Context) = sp(c).getString("receipt_footer", "شكراً لكم") ?: ""
     fun setReceiptFooter(c: Context, v: String) = sp(c).edit().putString("receipt_footer", v).apply()
+}
+
+const val STATEMENT_URL = "https://tlfghlbtghlby.github.io/policy/generatorplus/s.html?t="
+
+fun shareText(ctx: Context, text: String) {
+    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "مشاركة")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 fun reminderText(c: Context, name: String, amount: String, month: String) =
@@ -59,7 +68,7 @@ fun reminderText(c: Context, name: String, amount: String, month: String) =
 
 @SuppressLint("MissingPermission")
 @Composable
-fun ToolsSection(book: Book, api: Api, dao: AppDao, scope: CoroutineScope) {
+fun ToolsSection(book: Book, api: Api, dao: AppDao, scope: CoroutineScope, onLinked: (String) -> Unit) {
     val ctx = LocalContext.current
     var dlg by remember { mutableStateOf("") }
     Text("الأدوات والإعدادات", fontWeight = FontWeight.Bold)
@@ -69,11 +78,12 @@ fun ToolsSection(book: Book, api: Api, dao: AppDao, scope: CoroutineScope) {
         Switch(guardOn, { guardOn = it; LocalPrefs.setGuard(ctx, it) })
     }
     listOf("tpl" to "رسالة تذكير واتساب", "printer" to "إعدادات الطابعة والوصل", "acc" to "المحاسبون",
-        "log" to "سجل النشاط", "backup" to "نسخة احتياطية واستعادة", "about" to "حول التطبيق").forEach { (k, t) ->
+        "log" to "سجل النشاط", "join" to "لدي رمز دعوة محاسب", "backup" to "نسخة احتياطية واستعادة", "about" to "حول التطبيق").forEach { (k, t) ->
         OutlinedButton({ dlg = k }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text(t) }
     }
     when (dlg) {
         "acc" -> AccountantsDialog(api, scope) { dlg = "" }
+        "join" -> JoinAsAccountantDialog(api, scope, onLinked = { dlg = ""; onLinked(it) }) { dlg = "" }
         "log" -> {
             val rows = remember { ActLog.all(ctx) }
             AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("سجل النشاط") },
@@ -225,7 +235,7 @@ fun pairedPrinters(): List<BluetoothDevice> = try {
 } catch (e: Exception) { emptyList() }
 
 @SuppressLint("MissingPermission")
-suspend fun printText(ctx: Context, text: String): String = withContext(Dispatchers.IO) {
+suspend fun printText(ctx: Context, text: String, qr: String? = null): String = withContext(Dispatchers.IO) {
     val addr = LocalPrefs.printer(ctx)
     if (addr.isEmpty()) return@withContext "اختر الطابعة أولاً من إعدادات الطابعة"
     try {
@@ -236,6 +246,18 @@ suspend fun printText(ctx: Context, text: String): String = withContext(Dispatch
             o.write(byteArrayOf(0x1B, 0x40))
             o.write(byteArrayOf(0x1B, 0x74, 22)) // Arabic code page (CP864 on most printers)
             o.write(text.toByteArray(charset("Cp864")))
+            if (!qr.isNullOrEmpty()) {
+                val d = qr.toByteArray(Charsets.US_ASCII)
+                val n = d.size + 3
+                o.write(byteArrayOf(0x1B, 0x61, 1))
+                o.write(byteArrayOf(0x1D, 0x28, 0x6B, 4, 0, 0x31, 0x41, 0x32, 0))
+                o.write(byteArrayOf(0x1D, 0x28, 0x6B, 3, 0, 0x31, 0x43, 6))
+                o.write(byteArrayOf(0x1D, 0x28, 0x6B, 3, 0, 0x31, 0x45, 0x31))
+                o.write(byteArrayOf(0x1D, 0x28, 0x6B, (n and 0xFF).toByte(), ((n shr 8) and 0xFF).toByte(), 0x31, 0x50, 0x30))
+                o.write(d)
+                o.write(byteArrayOf(0x1D, 0x28, 0x6B, 3, 0, 0x31, 0x51, 0x30))
+                o.write(byteArrayOf(0x1B, 0x61, 0))
+            }
             o.write("\n\n\n".toByteArray())
             o.flush()
         }
@@ -251,58 +273,95 @@ fun receiptText(ctx: Context, shop: String, name: String, amount: String, month:
     return "$title\n$line\nالمشترك: $name\nالشهر: $month\nالمبلغ: $amount\n$line\n${LocalPrefs.receiptFooter(ctx)}\n"
 }
 
-// ---------- accountants (list kept in the owner's account) ----------
+// ---------- accountants (each has their own login, linked by an invitation code) ----------
 
 @Composable
 fun AccountantsDialog(api: Api, scope: CoroutineScope, onClose: () -> Unit) {
-    var list by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    val ctx = LocalContext.current
+    var links by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var totals by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var name by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
     fun load() = scope.launch {
         try {
-            val a = api.pull("accountants", null, 0, 200)
-            list = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.isNull("deleted_at") }
+            val a = api.accountantLinks()
+            links = (0 until a.length()).map { a.getJSONObject(it) }
+            val p = api.monthPayments(currentMonth())
+            val m = HashMap<String, Long>()
+            for (i in 0 until p.length()) p.getJSONObject(i).let { o ->
+                val k = o.optString("created_by", ""); m[k] = (m[k] ?: 0L) + o.optDouble("amount", 0.0).toLong() }
+            totals = m
         } catch (e: Exception) { msg = "تعذر التحميل، تحقق من الاتصال" }
     }
     LaunchedEffect(Unit) { load() }
     AlertDialog(onDismissRequest = onClose, title = { Text("المحاسبون") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("الاسم") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(phone, { phone = it }, label = { Text("الهاتف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("أنشئ رمز دعوة وأرسله للمحاسب. يسجّل حساباً بنفسه في التطبيق ثم يدخل الرمز، فيرى المشتركين ويضيف الدفعات فقط، ولا يستطيع الحذف ولا التعديل.", fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(name, { name = it }, label = { Text("اسم المحاسب") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Button({
                     if (name.isBlank()) { msg = "اكتب الاسم"; return@Button }
                     scope.launch {
-                        try {
-                            api.insertRow("accountants", JSONObject().put("id", UUID.randomUUID().toString()).put("owner_id", api.userId)
-                                .put("name", name.trim()).put("phone", phone.trim()))
-                            name = ""; phone = ""; msg = ""; load()
-                        } catch (e: Exception) { msg = "تعذرت الإضافة، تحقق من الاتصال" }
+                        try { code = api.createInvite(name.trim()); msg = ""; name = "" }
+                        catch (e: Exception) { msg = "تعذر إنشاء الرمز" }
                     }
-                }, Modifier.fillMaxWidth()) { Text("إضافة محاسب") }
+                }, Modifier.fillMaxWidth()) { Text("إنشاء رمز دعوة") }
+                if (code.isNotEmpty()) {
+                    Text("الرمز: $code (صالح 48 ساعة ولمرة واحدة)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                    OutlinedButton({ shareText(ctx, "رمز دعوتك كمحاسب في تطبيق مولدة بلس: $code\nسجّل حساباً في التطبيق ثم اختر المزيد ← لدي رمز دعوة محاسب.") },
+                        Modifier.fillMaxWidth()) { Text("مشاركة الرمز") }
+                }
                 if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                if (links.isNotEmpty()) Text("المحاسبون الحاليون (تحصيل هذا الشهر)", fontWeight = FontWeight.Bold)
                 LazyColumn(Modifier.heightIn(max = 220.dp)) {
-                    items(list) { o ->
+                    items(links) { o ->
+                        val id = o.getString("accountant_id")
+                        val on = o.optBoolean("active", true)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(o.optString("name"), fontWeight = FontWeight.Bold)
-                                Text(o.optString("phone"), fontSize = 12.sp)
+                                Text(money(totals[id] ?: 0L) + if (on) "" else " • موقوف", fontSize = 12.sp)
                             }
                             TextButton({
                                 scope.launch {
-                                    try {
-                                        api.patchRow("accountants", o.getString("id"),
-                                            JSONObject().put("deleted_at", java.time.Instant.now().toString())); load()
-                                    } catch (e: Exception) { msg = "تعذر الحذف" }
+                                    try { api.setAccountantActive(id, !on); load() } catch (e: Exception) { msg = "تعذر التحديث" }
                                 }
-                            }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                            }) { Text(if (on) "إيقاف" else "تفعيل", color = if (on) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
                         }
                     }
                 }
             }
         },
         confirmButton = { TextButton(onClose) { Text("إغلاق") } })
+}
+
+@Composable
+fun JoinAsAccountantDialog(api: Api, scope: CoroutineScope, onLinked: (String) -> Unit, onClose: () -> Unit) {
+    var code by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onClose, title = { Text("رمز دعوة محاسب") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("أدخل الرمز الذي أرسله لك صاحب المولدة. سيتحول هذا الحساب إلى حساب محاسب.", fontSize = 13.sp)
+                OutlinedTextField(code, { code = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(16) }, singleLine = true,
+                    label = { Text("الرمز") }, modifier = Modifier.fillMaxWidth())
+                if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            }
+        },
+        confirmButton = { TextButton({
+            scope.launch {
+                try {
+                    api.redeemInvite(code)
+                    val info = api.myAccountantInfo()
+                    if (info != null) onLinked(info.getString("owner_id")) else msg = "تعذر الربط"
+                } catch (e: ApiException) {
+                    msg = if (e.message?.contains("invalid code") == true) "الرمز غير صحيح أو منتهي" else (e.message ?: "تعذر الربط")
+                } catch (e: Exception) { msg = "تعذر الربط" }
+            }
+        }) { Text("ربط") } },
+        dismissButton = { TextButton(onClose) { Text("إلغاء") } })
 }
 
 /** Adds back anything from a backup that is missing here; never overwrites existing rows. */

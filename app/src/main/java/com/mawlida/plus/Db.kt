@@ -23,7 +23,8 @@ data class SubscriberE(
     val amps: Int, val typeId: String, val note: String,
     val createdAt: Long, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
     @ColumnInfo(defaultValue = "0") val pushed: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val attempts: Int = 0
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
+    @ColumnInfo(defaultValue = "''") val token: String = ""
 )
 
 @Entity(tableName = "payments")
@@ -37,6 +38,14 @@ data class PaymentE(
 @Entity(tableName = "resources")
 data class ResourceE(
     @PrimaryKey val id: String, val kind: String, val amount: Long, val month: String, val note: String,
+    val createdAt: Long, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
+    @ColumnInfo(defaultValue = "0") val pushed: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0
+)
+
+@Entity(tableName = "ops_entries")
+data class OpsE(
+    @PrimaryKey val id: String, val kind: String, val value: Double, val note: String,
     val createdAt: Long, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
     @ColumnInfo(defaultValue = "0") val pushed: Boolean = false,
     @ColumnInfo(defaultValue = "0") val attempts: Int = 0
@@ -75,7 +84,7 @@ interface AppDao {
     suspend fun deletePayment(id: String, t: Long)
 
     // ---- sync (outbox) ----
-    @Query("SELECT (SELECT COUNT(*) FROM sub_types WHERE dirty=1) + (SELECT COUNT(*) FROM subscribers WHERE dirty=1) + (SELECT COUNT(*) FROM payments WHERE dirty=1) + (SELECT COUNT(*) FROM resources WHERE dirty=1) + (SELECT COUNT(*) FROM wallet_entries WHERE dirty=1)")
+    @Query("SELECT (SELECT COUNT(*) FROM sub_types WHERE dirty=1) + (SELECT COUNT(*) FROM subscribers WHERE dirty=1) + (SELECT COUNT(*) FROM payments WHERE dirty=1) + (SELECT COUNT(*) FROM resources WHERE dirty=1) + (SELECT COUNT(*) FROM wallet_entries WHERE dirty=1) + (SELECT COUNT(*) FROM ops_entries WHERE dirty=1)")
     fun dirtyCount(): Flow<Int>
     @Query("UPDATE sub_types SET attempts=0 WHERE dirty=1") suspend fun resetTypeAttempts()
     @Query("UPDATE subscribers SET attempts=0 WHERE dirty=1") suspend fun resetSubAttempts()
@@ -127,6 +136,17 @@ interface AppDao {
     @Query("SELECT id FROM sub_types UNION SELECT id FROM subscribers UNION SELECT id FROM payments UNION SELECT id FROM resources UNION SELECT id FROM wallet_entries")
     suspend fun existingIdsList(): List<String>
 
+    // ---- operations (fuel / run hours / service) ----
+    @Query("SELECT * FROM ops_entries WHERE deletedAt IS NULL ORDER BY createdAt DESC") fun ops(): Flow<List<OpsE>>
+    @Upsert suspend fun put(o: OpsE)
+    @Query("UPDATE ops_entries SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteOps(id: String, t: Long)
+    @Query("UPDATE ops_entries SET attempts=0 WHERE dirty=1") suspend fun resetOpsAttempts()
+    @Query("SELECT * FROM ops_entries WHERE dirty=1 AND attempts<:max") suspend fun dirtyOps(max: Int): List<OpsE>
+    @Query("UPDATE ops_entries SET pushed=1, attempts=0 WHERE id=:id") suspend fun opsPushed(id: String)
+    @Query("UPDATE ops_entries SET dirty=0 WHERE id=:id AND updatedAt=:v") suspend fun opsClean(id: String, v: Long)
+    @Query("UPDATE ops_entries SET attempts=attempts+1 WHERE id=:id") suspend fun opsFail(id: String)
+    @Query("SELECT * FROM ops_entries WHERE id=:id") suspend fun getOps(id: String): OpsE?
+
     // ---- recycle bin ----
     @Query("SELECT * FROM subscribers WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedSubscribers(): Flow<List<SubscriberE>>
     @Query("SELECT * FROM payments WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedPayments(): Flow<List<PaymentE>>
@@ -135,7 +155,7 @@ interface AppDao {
 }
 
 
-@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class], version = 3, exportSchema = false)
+@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class, OpsE::class], version = 4, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -143,7 +163,14 @@ abstract class AppDb : RoomDatabase() {
         // One database file per account, so two accounts on one phone never mix data.
         fun open(ctx: Context, userId: String): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "gp_$userId.db")
-                .addMigrations(M1_2, M2_3).build()
+                .addMigrations(M1_2, M2_3, M3_4).build()
+
+        private val M3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `subscribers` ADD COLUMN `token` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `ops_entries` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `value` REAL NOT NULL, `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `dirty` INTEGER NOT NULL, `pushed` INTEGER NOT NULL DEFAULT 0, `attempts` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))")
+            }
+        }
 
         private val M2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -123,7 +123,11 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 screen = Screen.Auth
                 return
             }
-            if (!license.isValid()) { screen = Screen.Locked(settings); return }
+            if (!license.isValid()) {
+                // An accountant works under the owner's subscription, so their own trial ending must not lock them out.
+                val acc = try { api.myAccountantInfo() } catch (e: Exception) { null }
+                if (acc == null || !acc.optBoolean("active", true)) { screen = Screen.Locked(settings); return }
+            }
             screen = Screen.Home(api.myProfile(), license, settings)
             scope.launch {
                 try { pushTokenOrNull()?.let { api.registerDevice(it) } } catch (e: Exception) { }
@@ -406,7 +410,7 @@ fun LockedScreen(settings: RemoteSettings, onRetry: () -> Unit, onLogout: () -> 
 @Composable
 fun HomeScreen(
     api: Api, s: Screen.Home, mode: ThemeMode, onMode: (ThemeMode) -> Unit,
-    onRefresh: () -> Unit, onLogout: () -> Unit, syncSlot: @Composable () -> Unit = {}
+    onRefresh: () -> Unit, onLogout: () -> Unit, limited: Boolean = false, syncSlot: @Composable () -> Unit = {}
 ) {
     val name = s.profile?.generatorName?.ifBlank { "مولدتي" } ?: "مولدتي"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -417,7 +421,14 @@ fun HomeScreen(
                     Text(s.settings.notice, Modifier.padding(16.dp))
                 }
             }
-            if (s.license.plan == "trial") {
+            if (limited) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(18.dp)) {
+                        Text("حساب محاسب", fontWeight = FontWeight.Bold)
+                        Text("تعمل على بيانات صاحب المولدة: عرض المشتركين وإضافة الدفعات.", fontSize = 13.sp)
+                    }
+                }
+            } else if (s.license.plan == "trial") {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(18.dp)) {

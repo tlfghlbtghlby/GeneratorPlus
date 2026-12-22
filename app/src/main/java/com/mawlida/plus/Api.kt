@@ -49,6 +49,8 @@ class Api(ctx: Context) {
     private val json = "application/json".toMediaType()
     var token: String? = null
     var userId: String? = null
+    /** Set while this login works as an accountant for another owner: the owner whose data is edited. */
+    var dataOwner: String? = null
     var email: String = ""
 
     private suspend fun raw(
@@ -178,6 +180,22 @@ class Api(ctx: Context) {
     }
 
     fun parseServerTime(s: String): Long = parseTime(s)
+
+    // ----- accountants -----
+    suspend fun myAccountantInfo(): JSONObject? {
+        val t = call("POST", rest("rpc/my_accountant_info"), "{}").trim()
+        return if (t.isEmpty() || t == "null") null else JSONObject(t)
+    }
+    suspend fun createInvite(name: String): String =
+        call("POST", rest("rpc/create_accountant_invite"), JSONObject().put("p_name", name).toString()).trim().trim('"')
+    suspend fun redeemInvite(code: String): String =
+        call("POST", rest("rpc/redeem_accountant_invite"), JSONObject().put("p_code", code).toString()).trim().trim('"')
+    suspend fun accountantLinks(): JSONArray = JSONArray(call("GET", rest("accountant_links?select=*&order=created_at.desc")))
+    suspend fun setAccountantActive(id: String, active: Boolean) {
+        call("PATCH", rest("accountant_links?accountant_id=eq.$id"), JSONObject().put("active", active).toString(), prefer = "return=minimal")
+    }
+    suspend fun monthPayments(month: String): JSONArray =
+        JSONArray(call("GET", rest("payments?select=created_by,amount&deleted_at=is.null&month=eq.$month-01&limit=5000")))
 
     /** Permanently deletes this account and all its data. */
     suspend fun deleteMyAccount() {
