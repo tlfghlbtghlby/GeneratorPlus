@@ -60,6 +60,7 @@ fun SettingsTab(
         "log" -> { LogPage { page = "" }; return }
         "license" -> { LicensePage(s, { page = "" }, onRefresh); return }
     }
+    if (plans == "boards") { BoardsPage(book, dao, scope) { plans = "" }; return }
     if (plans.isNotEmpty()) { PlansPage(plans, book, dao, scope) { plans = "" }; return }
     if (wallet) {
         BackHandler { wallet = false }
@@ -108,6 +109,7 @@ fun SettingsTab(
         if (!limited) {
             SGroup("عام") {
                 SRow("🧩", "الاشتراكات") { plans = "types" }
+                SRow("🔌", "ادارة البوردات") { plans = "boards" }
                 SRow("＄", "تسعيرة الأمبير") { plans = "prices" }
                 SRow("💼", "المحاسبون") { dlg = "acc" }
                 SRow("👛", "المحفظة") { wallet = true }

@@ -24,7 +24,9 @@ data class SubscriberE(
     val createdAt: Long, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
     @ColumnInfo(defaultValue = "0") val pushed: Boolean = false,
     @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
-    @ColumnInfo(defaultValue = "''") val token: String = ""
+    @ColumnInfo(defaultValue = "''") val token: String = "",
+    @ColumnInfo(defaultValue = "''") val boardId: String = "",
+    @ColumnInfo(defaultValue = "''") val fuseId: String = ""
 )
 
 @Entity(tableName = "payments")
@@ -75,8 +77,44 @@ data class DebtE(
     @ColumnInfo(defaultValue = "0") val attempts: Int = 0
 )
 
+@Entity(tableName = "boards")
+data class BoardE(
+    @PrimaryKey val id: String, val name: String, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
+    @ColumnInfo(defaultValue = "0") val pushed: Boolean = false, @ColumnInfo(defaultValue = "0") val attempts: Int = 0
+)
+
+@Entity(tableName = "fuses")
+data class FuseE(
+    @PrimaryKey val id: String, val boardId: String, val name: String, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
+    @ColumnInfo(defaultValue = "0") val pushed: Boolean = false, @ColumnInfo(defaultValue = "0") val attempts: Int = 0
+)
+
 @Dao
 interface AppDao {
+    // ---- boards & fuses ----
+    @Query("SELECT * FROM boards WHERE deletedAt IS NULL ORDER BY name") fun boards(): Flow<List<BoardE>>
+    @Query("SELECT * FROM fuses WHERE deletedAt IS NULL ORDER BY name") fun fuses(): Flow<List<FuseE>>
+    @Upsert suspend fun put(b: BoardE)
+    @Upsert suspend fun put(f: FuseE)
+    @Query("UPDATE boards SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteBoard(id: String, t: Long)
+    @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteFuse(id: String, t: Long)
+    @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE boardId=:b AND deletedAt IS NULL") suspend fun deleteFusesOf(b: String, t: Long)
+    @Query("UPDATE subscribers SET boardId='', fuseId='', updatedAt=:t, dirty=1, attempts=0 WHERE boardId=:b") suspend fun clearBoard(b: String, t: Long)
+    @Query("UPDATE subscribers SET fuseId='', updatedAt=:t, dirty=1, attempts=0 WHERE fuseId=:f") suspend fun clearFuse(f: String, t: Long)
+    @Query("UPDATE subscribers SET boardId=:b, fuseId='', updatedAt=:t, dirty=1, attempts=0 WHERE id IN (:ids)") suspend fun assignBoard(b: String, ids: List<String>, t: Long)
+    @Query("UPDATE boards SET attempts=0 WHERE dirty=1") suspend fun resetBoardAttempts()
+    @Query("UPDATE fuses SET attempts=0 WHERE dirty=1") suspend fun resetFuseAttempts()
+    @Query("SELECT * FROM boards WHERE dirty=1 AND attempts<:max") suspend fun dirtyBoards(max: Int): List<BoardE>
+    @Query("SELECT * FROM fuses WHERE dirty=1 AND attempts<:max") suspend fun dirtyFuses(max: Int): List<FuseE>
+    @Query("UPDATE boards SET pushed=1, attempts=0 WHERE id=:id") suspend fun boardPushed(id: String)
+    @Query("UPDATE fuses SET pushed=1, attempts=0 WHERE id=:id") suspend fun fusePushed(id: String)
+    @Query("UPDATE boards SET dirty=0 WHERE id=:id AND updatedAt=:v") suspend fun boardClean(id: String, v: Long)
+    @Query("UPDATE fuses SET dirty=0 WHERE id=:id AND updatedAt=:v") suspend fun fuseClean(id: String, v: Long)
+    @Query("UPDATE boards SET attempts=attempts+1 WHERE id=:id") suspend fun boardFail(id: String)
+    @Query("UPDATE fuses SET attempts=attempts+1 WHERE id=:id") suspend fun fuseFail(id: String)
+    @Query("SELECT * FROM boards WHERE id=:id") suspend fun getBoard(id: String): BoardE?
+    @Query("SELECT * FROM fuses WHERE id=:id") suspend fun getFuse(id: String): FuseE?
+
     // ---- manual debts ----
     @Query("SELECT * FROM manual_debts WHERE deletedAt IS NULL") fun manualDebts(): Flow<List<DebtE>>
     @Upsert suspend fun put(a: DebtE)
@@ -122,7 +160,7 @@ interface AppDao {
     suspend fun deletePayment(id: String, t: Long)
 
     // ---- sync (outbox) ----
-    @Query("SELECT (SELECT COUNT(*) FROM sub_types WHERE dirty=1) + (SELECT COUNT(*) FROM subscribers WHERE dirty=1) + (SELECT COUNT(*) FROM payments WHERE dirty=1) + (SELECT COUNT(*) FROM resources WHERE dirty=1) + (SELECT COUNT(*) FROM wallet_entries WHERE dirty=1) + (SELECT COUNT(*) FROM ops_entries WHERE dirty=1) + (SELECT COUNT(*) FROM amp_prices WHERE dirty=1) + (SELECT COUNT(*) FROM manual_debts WHERE dirty=1)")
+    @Query("SELECT (SELECT COUNT(*) FROM sub_types WHERE dirty=1) + (SELECT COUNT(*) FROM subscribers WHERE dirty=1) + (SELECT COUNT(*) FROM payments WHERE dirty=1) + (SELECT COUNT(*) FROM resources WHERE dirty=1) + (SELECT COUNT(*) FROM wallet_entries WHERE dirty=1) + (SELECT COUNT(*) FROM ops_entries WHERE dirty=1) + (SELECT COUNT(*) FROM amp_prices WHERE dirty=1) + (SELECT COUNT(*) FROM manual_debts WHERE dirty=1) + (SELECT COUNT(*) FROM boards WHERE dirty=1) + (SELECT COUNT(*) FROM fuses WHERE dirty=1)")
     fun dirtyCount(): Flow<Int>
     @Query("UPDATE sub_types SET attempts=0 WHERE dirty=1") suspend fun resetTypeAttempts()
     @Query("UPDATE subscribers SET attempts=0 WHERE dirty=1") suspend fun resetSubAttempts()
@@ -193,7 +231,7 @@ interface AppDao {
 }
 
 
-@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class, OpsE::class, AmpPriceE::class, DebtE::class], version = 6, exportSchema = false)
+@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class, OpsE::class, AmpPriceE::class, DebtE::class, BoardE::class, FuseE::class], version = 7, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -201,7 +239,16 @@ abstract class AppDb : RoomDatabase() {
         // One database file per account, so two accounts on one phone never mix data.
         fun open(ctx: Context, userId: String): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "gp_$userId.db")
-                .addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6).build()
+                .addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6, M6_7).build()
+
+        private val M6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `subscribers` ADD COLUMN `boardId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `subscribers` ADD COLUMN `fuseId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `boards` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `dirty` INTEGER NOT NULL, `pushed` INTEGER NOT NULL DEFAULT 0, `attempts` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `fuses` (`id` TEXT NOT NULL, `boardId` TEXT NOT NULL, `name` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `dirty` INTEGER NOT NULL, `pushed` INTEGER NOT NULL DEFAULT 0, `attempts` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))")
+            }
+        }
 
         private val M5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -107,6 +107,8 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.padding(16.dp)) {
                         InfoRow("👤", "اسم المشترك", s.name)
+                        b.boards.firstOrNull { it.id == s.boardId }?.let { InfoRow("🔌", "البورد", it.name) }
+                        b.fuses.firstOrNull { it.id == s.fuseId }?.let { InfoRow("🔋", "الفيز", it.name) }
                         InfoRow("#", "رقم الجوزة", s.serial.toString())
                         InfoRow("⚡", "عدد الامبيرات", s.amps.toString())
                         InfoRow("🧩", "الاشتراك", type?.name ?: "—")
@@ -289,7 +291,8 @@ private fun FormField(value: String, onChange: (String) -> Unit, label: String, 
 /** Full-screen page for adding (cur == null) or editing a subscriber. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: CoroutineScope, onClose: () -> Unit, onDeleted: () -> Unit = {}) {
+fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: CoroutineScope, onClose: () -> Unit, onDeleted: () -> Unit = {},
+                       presetBoard: String = "", presetFuse: String = "") {
     val ctx = LocalContext.current
     BackHandler { onClose() }
     val c0 = Calendar.getInstance().apply { if (cur != null) timeInMillis = cur.createdAt }
@@ -303,6 +306,9 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
     var mm by remember { mutableStateOf(c0.get(Calendar.MONTH) + 1) }
     var yy by remember { mutableStateOf(c0.get(Calendar.YEAR)) }
     var sheet by remember { mutableStateOf(false) }
+    var boardId by remember { mutableStateOf(cur?.boardId ?: presetBoard) }
+    var fuseId by remember { mutableStateOf(cur?.fuseId ?: presetFuse) }
+    var pick by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { if (cur == null && serial.isEmpty()) serial = dao.nextSerial().toString() }
 
@@ -336,6 +342,24 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                 }
                 Text("▾")
             }
+            if (b.boards.isNotEmpty()) {
+                OutlinedButton({ pick = "board" }, Modifier.fillMaxWidth().height(62.dp), shape = RoundedCornerShape(20.dp)) {
+                    Text("🔌", fontSize = 20.sp); Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("البورد", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(b.boards.firstOrNull { it.id == boardId }?.name ?: "بدون بورد", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text("▾")
+                }
+                if (boardId.isNotEmpty() && b.fuses.any { it.boardId == boardId }) OutlinedButton({ pick = "fuse" }, Modifier.fillMaxWidth().height(62.dp), shape = RoundedCornerShape(20.dp)) {
+                    Text("🔋", fontSize = 20.sp); Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("الفيز", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(b.fuses.firstOrNull { it.id == fuseId }?.name ?: "بدون فيز", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text("▾")
+                }
+            }
             FormField(phone, { phone = it }, "رقم الهاتف", "📞", number = true, max = 11, counter = true)
             Text("تاريخ الاشتراك", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 4.dp))
             DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
@@ -359,9 +383,9 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                     val sr = serial.toIntOrNull()
                     scope.launch {
                         val now = System.currentTimeMillis()
-                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true))
+                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true, boardId = boardId, fuseId = fuseId))
                         else dao.put(cur.copy(name = name.trim(), phone = phone.trim(), amps = a, typeId = typeId, note = note.trim(),
-                            serial = sr ?: cur.serial, createdAt = created, updatedAt = now, dirty = true, attempts = 0))
+                            serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, createdAt = created, updatedAt = now, dirty = true, attempts = 0))
                     }
                     onClose()
                 }
@@ -370,6 +394,20 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             Text(if (cur == null) "إضافة" else "حفظ التغييرات", fontSize = 17.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(12.dp))
+    }
+
+    if (pick.isNotEmpty()) ModalBottomSheet(onDismissRequest = { pick = "" }) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(if (pick == "board") "البورد" else "الفيز", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            if (pick == "board") {
+                ActionCard("➖", "بدون بورد", "", if (boardId.isEmpty()) "✓" else "اختيار") { boardId = ""; fuseId = ""; pick = "" }
+                b.boards.forEach { bd -> ActionCard("🔌", bd.name, "${b.subs.count { it.boardId == bd.id }} مشترك", if (bd.id == boardId) "✓" else "اختيار") { if (boardId != bd.id) fuseId = ""; boardId = bd.id; pick = "" } }
+            } else {
+                ActionCard("➖", "بدون فيز", "", if (fuseId.isEmpty()) "✓" else "اختيار") { fuseId = ""; pick = "" }
+                b.fuses.filter { it.boardId == boardId }.forEach { fz -> ActionCard("🔋", fz.name, "${b.subs.count { it.fuseId == fz.id }} مشترك", if (fz.id == fuseId) "✓" else "اختيار") { fuseId = fz.id; pick = "" } }
+            }
+            Button({ pick = "" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("اغلاق") }
+        }
     }
 
     if (sheet) ModalBottomSheet(onDismissRequest = { sheet = false }) {

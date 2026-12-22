@@ -63,7 +63,8 @@ data class DebtRow(val month: String, val due: Long, val paid: Long, val left: L
 class Book(
     val types: List<SubTypeE>, val subs: List<SubscriberE>, val pays: List<PaymentE>, val month: String,
     val res: List<ResourceE> = emptyList(), val wallet: List<WalletE> = emptyList(),
-    val prices: List<AmpPriceE> = emptyList(), val manual: List<DebtE> = emptyList()
+    val prices: List<AmpPriceE> = emptyList(), val manual: List<DebtE> = emptyList(),
+    val boards: List<BoardE> = emptyList(), val fuses: List<FuseE> = emptyList()
 ) {
     private val price = types.associate { it.id to it.ampPrice }
     /** Price for a month = sum of all pricings added for that month (e.g. 6000 then another 5000); if none, the type's base price. */
@@ -140,9 +141,11 @@ fun OwnerShell(
     val wallet by dao.wallet().collectAsState(initial = emptyList())
     val prices by dao.ampPrices().collectAsState(initial = emptyList())
     val manual by dao.manualDebts().collectAsState(initial = emptyList())
+    val boards by dao.boards().collectAsState(initial = emptyList())
+    val fuses by dao.fuses().collectAsState(initial = emptyList())
     var month by remember { mutableStateOf(currentMonth()) }
     var tab by remember { mutableStateOf(0) }
-    val book = remember(types, subs, pays, res, wallet, prices, manual, month) { Book(types, subs, pays, month, res, wallet, prices, manual) }
+    val book = remember(types, subs, pays, res, wallet, prices, manual, boards, fuses, month) { Book(types, subs, pays, month, res, wallet, prices, manual, boards, fuses) }
 
     val ops by dao.ops().collectAsState(initial = emptyList())
     val alerts = remember(ops) { if (limited) emptyList() else opsAlerts(ctx, ops) }
