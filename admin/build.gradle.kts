@@ -14,6 +14,10 @@ android {
     }
     // Release signing: keystore details come from environment variables (CI secrets), never from the repo.
     signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("keystore/debug.keystore")
+            storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+        }
         create("release") {
             val ks = System.getenv("KEYSTORE_FILE")
             if (ks != null && file(ks).exists()) {
