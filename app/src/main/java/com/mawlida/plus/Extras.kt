@@ -129,9 +129,12 @@ fun ToolsSection(book: Book, api: Api, dao: AppDao, scope: CoroutineScope, onLin
                         var devs by remember { mutableStateOf(pairedPrinters()) }
                         var status by remember { mutableStateOf("") }
                         var sel by remember { mutableStateOf(LocalPrefs.printer(ctx)) }
-                        val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { devs = pairedPrinters() }
                         OutlinedButton({
-                            if (Build.VERSION.SDK_INT >= 31) perm.launch(Manifest.permission.BLUETOOTH_CONNECT) else devs = pairedPrinters()
+                            if (Build.VERSION.SDK_INT >= 31 &&
+                                ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                (ctx as? android.app.Activity)?.requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 102)
+                                status = "اسمح بالإذن ثم اضغط «بحث» مرة ثانية"
+                            } else { devs = pairedPrinters(); status = "" }
                         }, Modifier.fillMaxWidth()) { Text("بحث عن الطابعات المقترنة") }
                         devs.forEach { d ->
                             val nm = try { d.name ?: d.address } catch (e: Exception) { d.address }
