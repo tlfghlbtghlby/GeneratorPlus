@@ -222,11 +222,14 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
     var governorate by remember { mutableStateOf("") }
     var area by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
+    var acc by remember { mutableStateOf(false) }
+    var accCode by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(initialMessage) }
     var info by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    val ctxA = androidx.compose.ui.platform.LocalContext.current
 
     // Back from "create account" returns to login instead of closing the app.
     BackHandler(enabled = register) { register = false; error = ""; info = "" }
@@ -238,9 +241,21 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
         password.length < 8 -> "كلمة المرور يجب أن تكون 8 أحرف أو أكثر"
         register && ownerName.isBlank() -> "اكتب اسمك"
         register && phone.isBlank() -> "اكتب رقم هاتفك"
-        register && generatorName.isBlank() -> "اكتب اسم المولدة"
-        register && governorate.isBlank() -> "اختر المحافظة"
+        register && !acc && generatorName.isBlank() -> "اكتب اسم المولدة"
+        register && !acc && governorate.isBlank() -> "اختر المحافظة"
+        acc && accCode.length < 6 -> "اكتب رمز المحاسب الذي أرسله لك صاحب المولدة"
         else -> null
+    }
+
+    suspend fun linkAccountant() {
+        if (!acc) return
+        try {
+            api.redeemInvite(accCode)
+            val o = api.myAccountantInfo()?.getString("owner_id") ?: throw ApiException("تعذر الربط")
+            ctxA.getSharedPreferences("gp_role", android.content.Context.MODE_PRIVATE).edit().putString("acc_" + api.userId, o).apply()
+        } catch (e: ApiException) {
+            throw ApiException(if (e.message?.contains("invalid code") == true) "رمز المحاسب غير صحيح أو منتهي" else (e.message ?: "تعذر الربط"))
+        }
     }
 
     fun submit() {
@@ -253,13 +268,14 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
             try {
                 if (register) {
                     val ready = api.signUp(email, password,
-                        Profile(ownerName.trim(), phone.trim(), generatorName.trim(), governorate, area.trim()))
-                    if (ready) onDone() else {
-                        info = "تم إنشاء حسابك. تفقّد بريدك الإلكتروني (وصندوق الرسائل غير المرغوبة) واضغط على رابط التأكيد الذي وصلك، ثم عُد وسجّل الدخول."
+                        Profile(ownerName.trim(), phone.trim(), if (acc) "محاسب" else generatorName.trim(),
+                            if (acc) "—" else governorate, area.trim()))
+                    if (ready) { linkAccountant(); onDone() } else {
+                        info = (if (acc) "بعد تأكيد بريدك سجّل الدخول وأدخل رمز المحاسب مرة أخرى. " else "") + "تم إنشاء حسابك. تفقّد بريدك الإلكتروني (وصندوق الرسائل غير المرغوبة) واضغط على رابط التأكيد الذي وصلك، ثم عُد وسجّل الدخول."
                         register = false
                     }
                 } else {
-                    api.login(email, password); onDone()
+                    api.login(email, password); linkAccountant(); onDone()
                 }
             } catch (e: ApiException) { error = e.message ?: "حدث خطأ" }
             busy = false
@@ -313,10 +329,10 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                             Modifier.fillMaxWidth(), shape = fieldShape, label = { Text("رقم الهاتف") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
                             keyboardActions = next)
-                        OutlinedTextField(generatorName, { generatorName = it }, Modifier.fillMaxWidth(), shape = fieldShape,
+                        if (!acc) OutlinedTextField(generatorName, { generatorName = it }, Modifier.fillMaxWidth(), shape = fieldShape,
                             label = { Text("اسم المولدة") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = next)
-                        Box {
+                        if (!acc) Box {
                             OutlinedButton({ menu = true }, Modifier.fillMaxWidth().height(56.dp), shape = fieldShape) {
                                 Text(if (governorate.isEmpty()) "اختر المحافظة" else governorate)
                             }
@@ -326,7 +342,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                                 }
                             }
                         }
-                        OutlinedTextField(area, { area = it }, Modifier.fillMaxWidth(), shape = fieldShape,
+                        if (!acc) OutlinedTextField(area, { area = it }, Modifier.fillMaxWidth(), shape = fieldShape,
                             label = { Text("المنطقة") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = next)
                     }
@@ -343,6 +359,12 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { submit() }))
 
+                    Row(Modifier.fillMaxWidth().clickable { acc = !acc }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(acc, { acc = it })
+                        Text("لدي رمز محاسب", fontSize = 14.sp)
+                    }
+                    if (acc) OutlinedTextField(accCode, { accCode = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(16) },
+                        Modifier.fillMaxWidth(), shape = fieldShape, label = { Text("رمز المحاسب") }, singleLine = true)
                     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
                     if (info.isNotEmpty()) Text(info, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
 

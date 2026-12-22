@@ -78,12 +78,11 @@ fun ToolsSection(book: Book, api: Api, dao: AppDao, scope: CoroutineScope, onLin
         Switch(guardOn, { guardOn = it; LocalPrefs.setGuard(ctx, it) })
     }
     listOf("tpl" to "رسالة تذكير واتساب", "printer" to "إعدادات الطابعة والوصل", "acc" to "المحاسبون",
-        "log" to "سجل النشاط", "join" to "لدي رمز دعوة محاسب", "backup" to "نسخة احتياطية واستعادة", "about" to "حول التطبيق").forEach { (k, t) ->
+        "log" to "سجل النشاط", "backup" to "نسخة احتياطية واستعادة", "about" to "حول التطبيق").forEach { (k, t) ->
         OutlinedButton({ dlg = k }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text(t) }
     }
     when (dlg) {
         "acc" -> AccountantsDialog(api, scope) { dlg = "" }
-        "join" -> JoinAsAccountantDialog(api, scope, onLinked = { dlg = ""; onLinked(it) }) { dlg = "" }
         "log" -> {
             val rows = remember { ActLog.all(ctx) }
             AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("سجل النشاط") },
