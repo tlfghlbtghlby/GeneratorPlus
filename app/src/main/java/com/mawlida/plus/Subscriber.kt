@@ -110,8 +110,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                         b.boards.firstOrNull { it.id == s.boardId }?.let { InfoRow("🔌", "البورد", it.name) }
                         b.fuses.firstOrNull { it.id == s.fuseId }?.let { InfoRow("🔋", "الفيز", it.name) }
                         InfoRow("#", "رقم الجوزة", s.serial.toString())
-                        InfoRow("⚡", "عدد الامبيرات", s.amps.toString())
-                        if (s.giftAmps > 0) InfoRow("🎁", "أمبير هدية", s.giftAmps.toString())
+                        InfoRow("⚡", "عدد الامبيرات", if (s.giftAmps > 0) "${s.amps} + ${s.giftAmps} هدية" else s.amps.toString())
                         if (s.fixedAmount > 0) InfoRow("💵", "مبلغ شهري ثابت", money(s.fixedAmount))
                         InfoRow("🧩", "الاشتراك", type?.name ?: "—")
                         if (s.phone.isNotBlank()) InfoRow("📞", "الهاتف", s.phone)
