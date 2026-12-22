@@ -26,7 +26,7 @@ private fun arrears(b: Book): List<Arrear> {
         var m = monthKeyOf(s.createdAt)
         var total = 0L; var n = 0; var guard = 0
         while (m <= b.month && guard++ < 36) {
-            val paid = b.pays.filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
+            val paid = b.paidIn(s, m)
             val left = (b.due(s) - paid).coerceAtLeast(0)
             if (left > 0) { total += left; n++ }
             m = shiftMonth(m, 1)

@@ -323,3 +323,7 @@ abstract class AppDb : RoomDatabase() {
         }
     }
 }
+
+/** A write-off (مقطوع / مجاني) is stored as a payment whose note starts with this mark; it settles a debt but is never cash. */
+const val WAIVE_MARK = "⊘"
+val PaymentE.isWaive get() = note.startsWith(WAIVE_MARK)

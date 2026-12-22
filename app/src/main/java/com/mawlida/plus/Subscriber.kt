@@ -95,7 +95,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     val allCharges = b.charges(s)
     val debts = allCharges.filter { it.left > 0 }
     val settled = allCharges.filter { it.left <= 0 }.sortedByDescending { it.month }
-    val myPays = b.pays.filter { it.subscriberId == s.id }.sortedByDescending { it.createdAt }
+    val myPays = (b.pays + b.waives).filter { it.subscriberId == s.id }.sortedByDescending { it.createdAt }
     val type = b.types.firstOrNull { it.id == s.typeId }
     val date = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date(s.createdAt))
     val link = if (s.token.isNotEmpty()) STATEMENT_URL + s.token else ""
@@ -188,7 +188,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             item { Spacer(Modifier.height(4.dp)); Text("سجل التسديد", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
             if (myPays.isEmpty()) item { Text("لا توجد دفعات بعد", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(myPays, key = { "p" + it.id }) { p ->
-                ActionCard("✓", money(p.amount), showDate(p.month)) { detail = p }
+                ActionCard(if (p.isWaive) "⊘" else "✓", (if (p.isWaive) "إعفاء " else "") + money(p.amount), showDate(p.month) + if (p.isWaive) " • " + p.note.removePrefix(WAIVE_MARK).trim() else "") { detail = p }
             }
         }
     }
@@ -258,13 +258,8 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     }
 
     payFor?.let { d ->
-        PaymentDialog(s, d.left, onClose = { payFor = null }) { amount, note ->
-            scope.launch {
-                val now = System.currentTimeMillis()
-                dao.put(PaymentE(UUID.randomUUID().toString(), s.id, amount, d.month.take(7), note, now, now, null, true, createdBy = Me.id))
-                ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name}")
-                autoPrintReceipt(ctx, b, s, amount, d.month.take(7))
-            }
+        PaymentDialog(s, d.left, onClose = { payFor = null }) { amount, note, kind, print ->
+            scope.launch { recordPayment(ctx, dao, b, s, d.month.take(7), d.left, amount, note, kind, print) }
             payFor = null
         }
     }

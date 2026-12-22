@@ -64,11 +64,14 @@ data class DebtRow(val month: String, val due: Long, val paid: Long, val left: L
 data class WRow(val id: String, val type: String, val signed: Long, val title: String, val desc: String, val acc: String, val time: Long, val deletable: Boolean, val extra: String = "")
 
 class Book(
-    val types: List<SubTypeE>, val subs: List<SubscriberE>, val pays: List<PaymentE>, val month: String,
+    val types: List<SubTypeE>, val subs: List<SubscriberE>, allPays: List<PaymentE>, val month: String,
     val res: List<ResourceE> = emptyList(), val wallet: List<WalletE> = emptyList(),
     val prices: List<AmpPriceE> = emptyList(), val manual: List<DebtE> = emptyList(),
     val boards: List<BoardE> = emptyList(), val fuses: List<FuseE> = emptyList()
 ) {
+    /** Cash actually received; write-offs (مقطوع / مجاني) are kept apart and never counted as money. */
+    val pays: List<PaymentE> = allPays.filter { !it.isWaive }
+    val waives: List<PaymentE> = allPays.filter { it.isWaive }
     private val price = types.associate { it.id to it.ampPrice }
     /** Price for a month = sum of all pricings added for that month (e.g. 6000 then another 5000); if none, the type's base price. */
     fun priceAt(typeId: String, m: String): Long =
@@ -80,7 +83,7 @@ class Book(
         return if (c.get(java.util.Calendar.DAY_OF_MONTH) == 1) k else shiftMonth(k, 1)
     }
     fun dueIn(s: SubscriberE, m: String) = if (s.isFree) 0L else if (s.fixedAmount > 0) (if (m >= fixedStart(s)) s.fixedAmount else 0L) else s.amps.toLong() * priceAt(s.typeId, m)
-    fun paidIn(s: SubscriberE, m: String) = pays.filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
+    fun paidIn(s: SubscriberE, m: String) = (pays + waives).filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
     /** Every pricing added for the subscriber's type is its own charge (dated), never merged; payments settle the oldest first. */
     private class Ch(val date: String, val amount: Long, val manualId: String? = null, val note: String = "")
     fun charges(s: SubscriberE): List<DebtRow> {
@@ -108,7 +111,7 @@ class Book(
         }
         }
         manual.filter { it.subscriberId == s.id }.forEach { list.add(Ch(it.date, it.amount, it.id, it.note)) }
-        var rest = pays.filter { it.subscriberId == s.id }.sumOf { it.amount }
+        var rest = (pays + waives).filter { it.subscriberId == s.id }.sumOf { it.amount }
         return list.sortedBy { it.date }.map { c ->
             val p = minOf(rest, c.amount); rest -= p
             DebtRow(c.date, c.amount, p, c.amount - p, c.manualId, c.note)
@@ -118,11 +121,11 @@ class Book(
     fun debtTotal(s: SubscriberE) = debts(s).sumOf { it.left }
     /** Money paid beyond everything that was due. */
     fun balanceOf(s: SubscriberE): Long =
-        (pays.filter { it.subscriberId == s.id }.sumOf { it.amount } - charges(s).sumOf { it.due }).coerceAtLeast(0)
+        ((pays + waives).filter { it.subscriberId == s.id }.sumOf { it.amount } - charges(s).sumOf { it.due }).coerceAtLeast(0)
     val active = subs.filter { monthKeyOf(it.createdAt) <= month }
     fun typeName(s: SubscriberE) = types.firstOrNull { it.id == s.typeId }?.name ?: "—"
     fun due(s: SubscriberE) = dueIn(s, month)
-    fun paid(s: SubscriberE) = pays.filter { it.subscriberId == s.id && it.month == month }.sumOf { it.amount }
+    fun paid(s: SubscriberE) = paidIn(s, month)
     fun left(s: SubscriberE) = (due(s) - paid(s)).coerceAtLeast(0)
     val totalDue get() = active.sumOf { due(it) }
     val totalPaid get() = pays.filter { it.month == month }.sumOf { it.amount }
@@ -311,12 +314,36 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
         return
     }
     if (adding) { SubscriberFormPage(null, b, dao, scope, { adding = false }); return }
+    val view = remember { SubView() }
+    var viewSheet by remember { mutableStateOf(false) }
+    val stateOf = remember(b) { b.subs.associate { it.id to b.payState(it) } }
+    val debtOf = remember(b) { b.subs.associate { it.id to b.debtTotal(it) } }
+    val boardName = remember(b) { b.boards.associate { it.id to it.name } }
     val list = b.subs.filter { q.isBlank() || it.name.contains(q, true) || it.phone.contains(q) || it.serial.toString() == q.trim() }
+        .filter { view.boards.isEmpty() || it.boardId in view.boards }
+        .filter { view.states.isEmpty() || stateOf[it.id] in view.states }
+        .let { l ->
+            val c: Comparator<SubscriberE> = when (view.sort) {
+                SubSort.SERIAL -> compareBy { it.serial }
+                SubSort.NAME -> compareBy { it.name }
+                SubSort.AMPS -> compareBy { it.amps }
+                SubSort.DEBT -> compareBy { debtOf[it.id] ?: 0L }
+                SubSort.BOARD -> compareBy<SubscriberE> { boardName[it.boardId] ?: "" }.thenBy { it.serial }
+            }
+            l.sortedWith(if (view.desc) c.reversed() else c)
+        }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp),
-            placeholder = { Text("ابحث عن مشترك...") }, leadingIcon = { Text("🔍") })
-        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(q, { q = it }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(20.dp),
+                placeholder = { Text("ابحث عن مشترك...") }, leadingIcon = { Text("🔍") })
+            Spacer(Modifier.width(8.dp))
+            if (view.active) FilledTonalIconButton({ viewSheet = true }) { Text("⇅", fontSize = 20.sp) }
+            else OutlinedIconButton({ viewSheet = true }) { Text("⇅", fontSize = 20.sp) }
+        }
+        Spacer(Modifier.height(8.dp))
+        PayLegend()
+        Spacer(Modifier.height(8.dp))
         val line = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
         Column(Modifier.weight(1f).fillMaxWidth().border(1.dp, line)) {
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical = 12.dp)) {
@@ -330,7 +357,11 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
                 items(list, key = { it.id }) { s ->
                     Row(Modifier.fillMaxWidth().border(0.5.dp, line).clickable { openId = s.id }.padding(vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.serial.toString(), Modifier.weight(0.13f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Box(Modifier.weight(0.13f), contentAlignment = Alignment.Center) {
+                            Box(Modifier.background((stateOf[s.id] ?: PayState.PAID).color, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 3.dp)) {
+                                Text(s.serial.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
                         Text(s.name, Modifier.weight(0.47f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Text(s.amps.toString(), Modifier.weight(0.18f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -349,6 +380,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
         }
     }
 
+    if (viewSheet) SubViewSheet(view, b) { viewSheet = false }
     editing?.let { cur ->
         SubscriberDialog(cur, b.types, onClose = { editing = null },
             onDelete = { guard(ctxA, "حذف مشترك") { scope.launch { dao.deleteSubscriber(cur.id, System.currentTimeMillis()) }; ActLog.add(ctxA, "حذف مشترك: ${cur.name}") }; editing = null }
@@ -475,45 +507,12 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
     }
 
     paying?.let { s ->
-        PaymentDialog(s, b.left(s), onClose = { paying = null }) { amount, note ->
-            scope.launch {
-                val now = System.currentTimeMillis()
-                dao.put(PaymentE(newId(), s.id, amount, month, note, now, now, null, true, createdBy = Me.id)); ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name}")
-                autoPrintReceipt(ctx, b, s, amount, month)
-            }
+        PaymentDialog(s, b.left(s), onClose = { paying = null }) { amount, note, kind, print ->
+            scope.launch { recordPayment(ctx, dao, b, s, month, b.left(s), amount, note, kind, print) }
             paying = null
         }
     }
 }
-
-@Composable
-fun PaymentDialog(s: SubscriberE, left: Long, onClose: () -> Unit, onSave: (Long, String) -> Unit) {
-    var amount by remember { mutableStateOf(if (left > 0) left.toString() else "") }
-    var note by remember { mutableStateOf("") }
-    var err by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("دفعة من ${s.name}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("المتبقي ${money(left)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() }.take(10) }, label = { Text("المبلغ") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                OutlinedTextField(note, { note = it }, label = { Text("ملاحظة (اختياري)") }, modifier = Modifier.fillMaxWidth())
-                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-            }
-        },
-        confirmButton = {
-            TextButton({
-                val a = amount.toLongOrNull()
-                if (a == null || a <= 0) err = "اكتب مبلغاً صحيحاً" else onSave(a, note.trim())
-            }) { Text("تسجيل") }
-        },
-        dismissButton = { TextButton(onClose) { Text("إلغاء") } }
-    )
-}
-
 
 // ---------- finance: expenses and wallet ----------
 
