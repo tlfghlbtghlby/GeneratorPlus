@@ -245,6 +245,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
     BackHandler(enabled = register) { register = false; error = ""; info = "" }
 
     fun validate(): String? = when {
+        acc -> if (accCode.length != 16) "اكتب رمز المحاسب كاملاً (16 حرفاً)" else null
         register && (!email.contains("@") || email.length < 5) -> "اكتب بريداً إلكترونياً صحيحاً"
         !register && !email.contains("@") && email.count { it.isDigit() } < 9 -> "اكتب بريدك الإلكتروني أو رقم هاتفك"
         !register && email.contains("@") && email.length < 5 -> "اكتب بريداً إلكترونياً صحيحاً"
@@ -253,19 +254,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
         register && phone.isBlank() -> "اكتب رقم هاتفك"
         register && !acc && generatorName.isBlank() -> "اكتب اسم المولدة"
         register && !acc && governorate.isBlank() -> "اختر المحافظة"
-        acc && accCode.length < 6 -> "اكتب رمز المحاسب الذي أرسله لك صاحب المولدة"
         else -> null
-    }
-
-    suspend fun linkAccountant() {
-        if (!acc) return
-        try {
-            api.redeemInvite(accCode)
-            val o = api.myAccountantInfo()?.getString("owner_id") ?: throw ApiException("تعذر الربط")
-            ctxA.getSharedPreferences("gp_role", android.content.Context.MODE_PRIVATE).edit().putString("acc_" + api.userId, o).apply()
-        } catch (e: ApiException) {
-            throw ApiException(if (e.message?.contains("invalid code") == true) "رمز المحاسب غير صحيح أو منتهي" else (e.message ?: "تعذر الربط"))
-        }
     }
 
     fun submit() {
@@ -276,16 +265,20 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
         busy = true; error = ""; info = ""
         scope.launch {
             try {
-                if (register) {
+                if (acc) {
+                    val o = api.accountantLogin(accCode)
+                    ctxA.getSharedPreferences("gp_role", android.content.Context.MODE_PRIVATE).edit().putString("acc_" + api.userId, o).apply()
+                    onDone()
+                } else if (register) {
                     val ready = api.signUp(email, password,
                         Profile(ownerName.trim(), phone.trim(), if (acc) "محاسب" else generatorName.trim(),
                             if (acc) "—" else governorate, area.trim()))
-                    if (ready) { linkAccountant(); onDone() } else {
-                        info = (if (acc) "بعد تأكيد بريدك سجّل الدخول وأدخل رمز المحاسب مرة أخرى. " else "") + "تم إنشاء حسابك. تفقّد بريدك الإلكتروني (وصندوق الرسائل غير المرغوبة) واضغط على رابط التأكيد الذي وصلك، ثم عُد وسجّل الدخول."
+                    if (ready) { onDone() } else {
+                        info = "تم إنشاء حسابك. تفقّد بريدك الإلكتروني (وصندوق الرسائل غير المرغوبة) واضغط على رابط التأكيد الذي وصلك، ثم عُد وسجّل الدخول."
                         register = false
                     }
                 } else {
-                    api.login(email, password); linkAccountant(); onDone()
+                    api.login(email, password); onDone()
                 }
             } catch (e: ApiException) { error = e.message ?: "حدث خطأ" }
             busy = false
@@ -321,7 +314,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             Text("مولدة بلس", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
             Spacer(Modifier.height(4.dp))
-            Text(if (register) "أنشئ حسابك وابدأ تجربتك المجانية" else "أهلاً بعودتك، سجّل دخولك للمتابعة",
+            Text(if (acc) "دخول المحاسب" else if (register) "أنشئ حسابك وابدأ تجربتك المجانية" else "أهلاً بعودتك، سجّل دخولك للمتابعة",
                 fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
 
@@ -331,6 +324,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                 elevation = CardDefaults.cardElevation(defaultElevation = if (dark) 0.dp else 6.dp)
             ) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!acc) {
                     if (register) {
                         OutlinedTextField(ownerName, { ownerName = it }, Modifier.fillMaxWidth(), shape = fieldShape,
                             label = { Text("اسم صاحب المولدة") }, singleLine = true,
@@ -368,13 +362,28 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                         trailingIcon = { TextButton({ showPass = !showPass }) { Text(if (showPass) "إخفاء" else "إظهار", fontSize = 12.sp) } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { submit() }))
+                    }
 
-                    Row(Modifier.fillMaxWidth().clickable { acc = !acc }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(acc, { acc = it })
+                    if (!register) Row(Modifier.fillMaxWidth().clickable { acc = !acc; error = ""; info = "" }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(acc, { acc = it; error = ""; info = "" })
                         Text("لدي رمز محاسب", fontSize = 14.sp)
                     }
-                    if (acc) OutlinedTextField(accCode, { accCode = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(16) },
-                        Modifier.fillMaxWidth(), shape = fieldShape, label = { Text("رمز المحاسب") }, singleLine = true)
+                    if (acc) {
+                        Text("أدخل الرمز الذي أعطاك إياه صاحب المولدة فقط. يُستعمل مرة واحدة ويربط هذا الجهاز بحسابك تلقائياً.",
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedTextField(accCode, {
+                            accCode = it.uppercase().filter { c -> c in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" }.take(16)
+                        }, Modifier.fillMaxWidth(), shape = fieldShape, label = { Text("رمز المحاسب") }, singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.VisualTransformation { t ->
+                                val raw = t.text; val out = raw.chunked(4).joinToString("-")
+                                androidx.compose.ui.text.input.TransformedText(androidx.compose.ui.text.AnnotatedString(out), object : androidx.compose.ui.text.input.OffsetMapping {
+                                    override fun originalToTransformed(offset: Int) = offset + (offset - 1).coerceAtLeast(0) / 4
+                                    override fun transformedToOriginal(offset: Int) = offset - offset / 5
+                                })
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submit() }))
+                    }
                     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
                     if (info.isNotEmpty()) Text(info, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
 
@@ -386,12 +395,12 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                     ) {
                         if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.onPrimary)
-                        else Text(if (register) "إنشاء الحساب" else "دخول", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        else Text(if (register && !acc) "إنشاء الحساب" else "دخول", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
-            TextButton({ register = !register; error = ""; info = "" }) {
+            if (!acc) TextButton({ register = !register; error = ""; info = "" }) {
                 Text(if (register) "لدي حساب، تسجيل الدخول" else "ليس لدي حساب؟ أنشئ حساباً جديداً (تجربة مجانية)",
                     color = accent)
             }

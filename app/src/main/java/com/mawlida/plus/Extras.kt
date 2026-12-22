@@ -375,7 +375,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
     AlertDialog(onDismissRequest = onClose, title = { Text("المحاسبون") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("أنشئ رمز دعوة وأرسله للمحاسب. يسجّل حساباً بنفسه في التطبيق ثم يدخل الرمز، فيرى المشتركين ويضيف الدفعات فقط، ولا يستطيع الحذف ولا التعديل.", fontSize = 12.sp,
+                Text("أنشئ رمزاً للمحاسب وأرسله له. يفتح التطبيق ويختار «لدي رمز محاسب» ثم يكتب الرمز فقط ويدخل مباشرة، فيرى المشتركين ويضيف الدفعات ولا يستطيع الحذف ولا التعديل. الرمز يعمل مرة واحدة وجهازاً واحداً؛ إن خرج المحاسب من التطبيق يحتاج رمزاً جديداً. «إيقاف» يمنعه فوراً.", fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(name, { name = it }, label = { Text("اسم المحاسب") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Button({
@@ -386,8 +386,8 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                     }
                 }, Modifier.fillMaxWidth()) { Text("إنشاء رمز دعوة") }
                 if (code.isNotEmpty()) {
-                    Text("الرمز: $code (صالح 48 ساعة ولمرة واحدة)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
-                    OutlinedButton({ shareText(ctx, "رمز دعوتك كمحاسب في تطبيق مولدة بلس: $code\nسجّل حساباً في التطبيق ثم اختر المزيد ← لدي رمز دعوة محاسب.") },
+                    Text("الرمز: ${code.chunked(4).joinToString("-")} (صالح 48 ساعة ولمرة واحدة، لا يظهر مرة أخرى)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                    OutlinedButton({ shareText(ctx, "رمز دخولك كمحاسب في تطبيق مولدة بلس: ${code.chunked(4).joinToString("-")}\nافتح التطبيق، اختر «لدي رمز محاسب»، واكتب الرمز فقط. صالح 48 ساعة ويعمل مرة واحدة، ولا تشاركه مع أحد.") },
                         Modifier.fillMaxWidth()) { Text("مشاركة الرمز") }
                 }
                 if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
@@ -415,33 +415,6 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
             }
         },
         confirmButton = { TextButton(onClose) { Text("إغلاق") } })
-}
-
-@Composable
-fun JoinAsAccountantDialog(api: Api, scope: CoroutineScope, onLinked: (String) -> Unit, onClose: () -> Unit) {
-    var code by remember { mutableStateOf("") }
-    var msg by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onClose, title = { Text("رمز دعوة محاسب") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("أدخل الرمز الذي أرسله لك صاحب المولدة. سيتحول هذا الحساب إلى حساب محاسب.", fontSize = 13.sp)
-                OutlinedTextField(code, { code = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(16) }, singleLine = true,
-                    label = { Text("الرمز") }, modifier = Modifier.fillMaxWidth())
-                if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-            }
-        },
-        confirmButton = { TextButton({
-            scope.launch {
-                try {
-                    api.redeemInvite(code)
-                    val info = api.myAccountantInfo()
-                    if (info != null) onLinked(info.getString("owner_id")) else msg = "تعذر الربط"
-                } catch (e: ApiException) {
-                    msg = if (e.message?.contains("invalid code") == true) "الرمز غير صحيح أو منتهي" else (e.message ?: "تعذر الربط")
-                } catch (e: Exception) { msg = "تعذر الربط" }
-            }
-        }) { Text("ربط") } },
-        dismissButton = { TextButton(onClose) { Text("إلغاء") } })
 }
 
 /** Adds back anything from a backup that is missing here; never overwrites existing rows. */

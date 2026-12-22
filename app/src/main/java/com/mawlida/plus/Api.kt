@@ -203,8 +203,16 @@ class Api(ctx: Context) {
     }
     suspend fun createInvite(name: String): String =
         call("POST", rest("rpc/create_accountant_invite"), JSONObject().put("p_name", name).toString()).trim().trim('"')
-    suspend fun redeemInvite(code: String): String =
-        call("POST", rest("rpc/redeem_accountant_invite"), JSONObject().put("p_code", code).toString()).trim().trim('"')
+    /** Signs in an accountant with only the code the owner gave them; returns the owner id. The code works once. */
+    suspend fun accountantLogin(code: String): String {
+        val (st, t) = raw("POST", "$SUPABASE_URL/functions/v1/accountant-login", JSONObject().put("code", code).toString(), auth = false)
+        if (st == 429) throw ApiException("محاولات خاطئة كثيرة، حاول بعد 15 دقيقة")
+        if (st == 400) throw ApiException("رمز المحاسب غير صحيح أو منتهي أو مستعمل")
+        if (st !in 200..299) throw ApiException("تعذر الدخول الآن، حاول مرة أخرى")
+        val o = JSONObject(t)
+        save(o.getJSONObject("session"))
+        return o.getString("owner_id")
+    }
     suspend fun accountantLinks(): JSONArray = JSONArray(call("GET", rest("accountant_links?select=*&order=created_at.desc")))
     suspend fun setAccountantActive(id: String, active: Boolean) {
         call("PATCH", rest("accountant_links?accountant_id=eq.$id"), JSONObject().put("active", active).toString(), prefer = "return=minimal")
