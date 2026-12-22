@@ -67,8 +67,27 @@ data class AmpPriceE(
     @ColumnInfo(defaultValue = "0") val attempts: Int = 0
 )
 
+@Entity(tableName = "manual_debts")
+data class DebtE(
+    @PrimaryKey val id: String, val subscriberId: String, val amount: Long, val date: String, val note: String,
+    val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
+    @ColumnInfo(defaultValue = "0") val pushed: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0
+)
+
 @Dao
 interface AppDao {
+    // ---- manual debts ----
+    @Query("SELECT * FROM manual_debts WHERE deletedAt IS NULL") fun manualDebts(): Flow<List<DebtE>>
+    @Upsert suspend fun put(a: DebtE)
+    @Query("UPDATE manual_debts SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteDebt(id: String, t: Long)
+    @Query("UPDATE manual_debts SET attempts=0 WHERE dirty=1") suspend fun resetDebtAttempts()
+    @Query("SELECT * FROM manual_debts WHERE dirty=1 AND attempts<:max") suspend fun dirtyDebts(max: Int): List<DebtE>
+    @Query("UPDATE manual_debts SET pushed=1, attempts=0 WHERE id=:id") suspend fun debtPushed(id: String)
+    @Query("UPDATE manual_debts SET dirty=0 WHERE id=:id AND updatedAt=:v") suspend fun debtClean(id: String, v: Long)
+    @Query("UPDATE manual_debts SET attempts=attempts+1 WHERE id=:id") suspend fun debtFail(id: String)
+    @Query("SELECT * FROM manual_debts WHERE id=:id") suspend fun getDebt(id: String): DebtE?
+
     // ---- amp prices per month ----
     @Query("SELECT * FROM amp_prices WHERE deletedAt IS NULL ORDER BY month DESC") fun ampPrices(): Flow<List<AmpPriceE>>
     @Upsert suspend fun put(a: AmpPriceE)
@@ -103,7 +122,7 @@ interface AppDao {
     suspend fun deletePayment(id: String, t: Long)
 
     // ---- sync (outbox) ----
-    @Query("SELECT (SELECT COUNT(*) FROM sub_types WHERE dirty=1) + (SELECT COUNT(*) FROM subscribers WHERE dirty=1) + (SELECT COUNT(*) FROM payments WHERE dirty=1) + (SELECT COUNT(*) FROM resources WHERE dirty=1) + (SELECT COUNT(*) FROM wallet_entries WHERE dirty=1) + (SELECT COUNT(*) FROM ops_entries WHERE dirty=1) + (SELECT COUNT(*) FROM amp_prices WHERE dirty=1)")
+    @Query("SELECT (SELECT COUNT(*) FROM sub_types WHERE dirty=1) + (SELECT COUNT(*) FROM subscribers WHERE dirty=1) + (SELECT COUNT(*) FROM payments WHERE dirty=1) + (SELECT COUNT(*) FROM resources WHERE dirty=1) + (SELECT COUNT(*) FROM wallet_entries WHERE dirty=1) + (SELECT COUNT(*) FROM ops_entries WHERE dirty=1) + (SELECT COUNT(*) FROM amp_prices WHERE dirty=1) + (SELECT COUNT(*) FROM manual_debts WHERE dirty=1)")
     fun dirtyCount(): Flow<Int>
     @Query("UPDATE sub_types SET attempts=0 WHERE dirty=1") suspend fun resetTypeAttempts()
     @Query("UPDATE subscribers SET attempts=0 WHERE dirty=1") suspend fun resetSubAttempts()
@@ -174,7 +193,7 @@ interface AppDao {
 }
 
 
-@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class, OpsE::class, AmpPriceE::class], version = 5, exportSchema = false)
+@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class, OpsE::class, AmpPriceE::class, DebtE::class], version = 6, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -182,7 +201,13 @@ abstract class AppDb : RoomDatabase() {
         // One database file per account, so two accounts on one phone never mix data.
         fun open(ctx: Context, userId: String): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "gp_$userId.db")
-                .addMigrations(M1_2, M2_3, M3_4, M4_5).build()
+                .addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6).build()
+
+        private val M5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `manual_debts` (`id` TEXT NOT NULL, `subscriberId` TEXT NOT NULL, `amount` INTEGER NOT NULL, `date` TEXT NOT NULL, `note` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `dirty` INTEGER NOT NULL, `pushed` INTEGER NOT NULL DEFAULT 0, `attempts` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))")
+            }
+        }
 
         private val M4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {

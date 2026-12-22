@@ -1,114 +1,236 @@
 package com.mawlida.plus
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import java.util.UUID
 
-private fun mmYYYY(m: String) = if (m.length >= 10) m.substring(8, 10).toInt().toString() + "/" + m.substring(5, 7).toInt() + "/" + m.substring(0, 4)
+private fun showDate(m: String) = if (m.length >= 10) m.substring(8, 10).toInt().toString() + "/" + m.substring(5, 7).toInt() + "/" + m.substring(0, 4)
     else m.substring(5, 7).toInt().toString() + "/" + m.substring(0, 4)
 
 @Composable
-private fun InfoLine(k: String, v: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Text(k, Modifier.weight(0.4f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-        Text(v, Modifier.weight(0.6f), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+private fun InfoRow(icon: String, k: String, v: String, valueColor: Color = Color.Unspecified) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), modifier = Modifier.size(42.dp)) {
+            Box(contentAlignment = Alignment.Center) { Text(icon, fontSize = 19.sp) }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text("$k:", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(v, Modifier.weight(1f), fontSize = 15.sp, color = valueColor)
     }
 }
 
-/** Subscriber info: details, debts per month (from the monthly amp price), and payment history. */
+private fun qrBitmap(text: String, side: Int): android.graphics.Bitmap {
+    val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, side, side,
+        mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))
+    val bmp = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.RGB_565)
+    for (x in 0 until side) for (y in 0 until side) bmp.setPixel(x, y, if (m.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+    return bmp
+}
+
+@Composable
+private fun DateSelect(day: Int, month: Int, year: Int, onChange: (Int, Int, Int) -> Unit) {
+    val y0 = Calendar.getInstance().get(Calendar.YEAR)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(Triple("اليوم", day, (1..31).toList()), Triple("الشهر", month, (1..12).toList()), Triple("السنة", year, ((y0 - 6)..(y0 + 1)).toList().reversed()))
+            .forEachIndexed { i, (label, cur, opts) ->
+                var open by remember { mutableStateOf(false) }
+                Box(Modifier.weight(1f)) {
+                    OutlinedButton({ open = true }, Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(18.dp)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$cur", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    DropdownMenu(open, { open = false }) {
+                        opts.forEach { o -> DropdownMenuItem(text = { Text("$o") }, onClick = {
+                            open = false
+                            onChange(if (i == 0) o else day, if (i == 1) o else month, if (i == 2) o else year)
+                        }) }
+                    }
+                }
+            }
+    }
+}
+
+/** Subscriber info: details, debts (every pricing is its own charge), and payment history. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, readOnly: Boolean, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val s = b.subs.firstOrNull { it.id == id } ?: run { onBack(); return }
-    BackHandler { onBack() }
     var editing by remember { mutableStateOf(false) }
+    var qr by remember { mutableStateOf(false) }
     var payFor by remember { mutableStateOf<DebtRow?>(null) }
+    var debtOpt by remember { mutableStateOf<DebtRow?>(null) }
+    var addDebt by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<PaymentE?>(null) }
+    if (editing) { SubscriberFormPage(s, b, dao, scope, { editing = false }, { onBack() }); return }
+    BackHandler { onBack() }
     val debts = b.debts(s)
     val myPays = b.pays.filter { it.subscriberId == s.id }.sortedByDescending { it.createdAt }
     val type = b.types.firstOrNull { it.id == s.typeId }
-    val date = java.text.SimpleDateFormat("yyyy/MM/dd", java.util.Locale.US).format(java.util.Date(s.createdAt))
+    val date = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date(s.createdAt))
+    val link = if (s.token.isNotEmpty()) STATEMENT_URL + s.token else ""
 
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         PageTop("معلومات المشترك", onBack, actions = {
-            if (!readOnly) TextButton({ editing = true }) { Text("✏️", fontSize = 20.sp) }
-            if (s.token.isNotEmpty()) TextButton({ shareText(ctx, "رابط كشف حسابك ودفعاتك: " + STATEMENT_URL + s.token) }) { Text("🔗", fontSize = 20.sp) }
+            if (!readOnly) TextButton({ editing = true }) { Text("✏️", fontSize = 21.sp) }
+            if (link.isNotEmpty()) TextButton({ qr = true }) { Text("▦", fontSize = 24.sp) }
         })
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
             item {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.padding(16.dp)) {
-                        InfoLine("اسم المشترك", s.name)
-                        InfoLine("رقم الجوزة", s.serial.toString())
-                        if (s.phone.isNotBlank()) InfoLine("الهاتف", s.phone)
-                        InfoLine("عدد الأمبيرات", s.amps.toString())
-                        InfoLine("الاشتراك", type?.name ?: "—")
-                        InfoLine("الحالة", "مفعل")
-                        InfoLine("تاريخ الاشتراك", date)
-                        if (s.note.isNotBlank()) InfoLine("ملاحظة", s.note)
+                        InfoRow("👤", "اسم المشترك", s.name)
+                        InfoRow("#", "رقم الجوزة", s.serial.toString())
+                        InfoRow("⚡", "عدد الامبيرات", s.amps.toString())
+                        InfoRow("🧩", "الاشتراك", type?.name ?: "—")
+                        if (s.phone.isNotBlank()) InfoRow("📞", "الهاتف", s.phone)
+                        InfoRow("📋", "حالة الاشتراك", "مفعل", Color(0xFF4CAF50))
+                        InfoRow("📅", "تاريخ الاشتراك", date)
+                        if (s.note.isNotBlank()) InfoRow("📝", "ملاحظة", s.note)
+                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx)) {
+                            Spacer(Modifier.height(10.dp))
+                            Button({ openLink(ctx, waLink(s.phone, reminderText(ctx, s.name, money(b.debtTotal(s)), monthLabel(b.month)))) },
+                                Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366), contentColor = Color.White)) {
+                                Text("ارسال رسالة على الوتساب", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
-            }
-            if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx)) item {
-                Button({ openLink(ctx, waLink(s.phone, reminderText(ctx, s.name, money(b.debtTotal(s)), monthLabel(b.month)))) },
-                    Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25A244))) { Text("ارسال رسالة على الوتساب", fontSize = 16.sp) }
             }
             item {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("الرصيد", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text(money(b.balanceOf(s)), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 16.sp)
+                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), modifier = Modifier.size(48.dp)) {
+                            Box(contentAlignment = Alignment.Center) { Text("👛", fontSize = 22.sp) }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text("الرصيد", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)) {
+                            Text(money(b.balanceOf(s)), Modifier.padding(horizontal = 16.dp, vertical = 12.dp), fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
-            item { Text("سجل المستحقات", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("سجل المستحقات", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    if (!readOnly) OutlinedButton({ addDebt = true }, shape = RoundedCornerShape(22.dp)) { Text("اضافة دين") }
+                }
+            }
             if (debts.isEmpty()) item {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(Modifier.padding(20.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🎉", fontSize = 30.sp)
-                        Text("لا توجد ديون! رائع!", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text("لا توجد أي ديون مستحقة لهذا المشترك", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(shape = CircleShape, color = Color(0xFF4CAF50), modifier = Modifier.size(52.dp)) {
+                        Box(contentAlignment = Alignment.Center) { Text("✓", fontSize = 28.sp, color = Color.White) }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Text("لا توجد ديون! رائع!", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("لا توجد اي ديون مستحقة لهذا المشترك", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            items(debts, key = { "d" + it.month + it.due }) { d ->
-                ActionCard("📅", mmYYYY(d.month), "المتبقي ${money(d.left)}" + if (d.paid > 0) " • مسدد ${money(d.paid)}" else "",
-                    button = "تسديد", danger = true) { if (!readOnly) payFor = d }
+            items(debts, key = { "d" + it.month + it.due + (it.manualId ?: "") }) { d ->
+                ActionCard(if (d.manualId != null) "✍" else "📅", showDate(d.month),
+                    "المتبقي ${money(d.left)}" + (if (d.paid > 0) " • مسدد ${money(d.paid)}" else "") + (if (d.note.isNotBlank()) " • ${d.note}" else ""),
+                    button = "تسديد", danger = true) {
+                    if (!readOnly) { if (d.manualId != null) debtOpt = d else payFor = d }
+                }
             }
             item { Spacer(Modifier.height(4.dp)); Text("سجل التسديد", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
             if (myPays.isEmpty()) item { Text("لا توجد دفعات بعد", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(myPays, key = { "p" + it.id }) { p ->
-                ActionCard("✓", money(p.amount), mmYYYY(p.month)) { detail = p }
+                ActionCard("✓", money(p.amount), showDate(p.month)) { detail = p }
             }
         }
     }
 
-    if (editing) SubscriberDialog(s, b.types, onClose = { editing = false },
-        onDelete = {
-            guard(ctx, "حذف مشترك") { scope.launch { dao.deleteSubscriber(s.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف مشترك: ${s.name}"); onBack() }
-            editing = false
-        }) { name, phone, amps, typeId, note ->
-        scope.launch { dao.put(s.copy(name = name, phone = phone, amps = amps, typeId = typeId, note = note,
-            updatedAt = System.currentTimeMillis(), dirty = true, attempts = 0)) }
-        editing = false
+    if (qr && link.isNotEmpty()) ModalBottomSheet(onDismissRequest = { qr = false }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("QR Code", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            val bmp = remember(link) { qrBitmap(link, 520) }
+            Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+                Image(bmp.asImageBitmap(), null, Modifier.padding(10.dp).size(250.dp))
+            }
+            Text(s.token, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("امسح الكود لعرض كشف حساب المشترك ودفعاته", fontSize = 15.sp)
+            OutlinedButton({
+                (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("code", link))
+                android.widget.Toast.makeText(ctx, "تم النسخ", android.widget.Toast.LENGTH_SHORT).show()
+            }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("نسخ الكود") }
+            OutlinedButton({ shareText(ctx, "رابط كشف حسابك ودفعاتك: $link") }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("مشاركة الرابط") }
+            Button({ qr = false }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("اغلاق") }
+        }
+    }
+
+    if (addDebt) ModalBottomSheet(onDismissRequest = { addDebt = false }) {
+        val now = Calendar.getInstance()
+        var amount by remember { mutableStateOf("") }
+        var note by remember { mutableStateOf("") }
+        var dd by remember { mutableStateOf(now.get(Calendar.DAY_OF_MONTH)) }
+        var mm by remember { mutableStateOf(now.get(Calendar.MONTH) + 1) }
+        var yy by remember { mutableStateOf(now.get(Calendar.YEAR)) }
+        var err by remember { mutableStateOf("") }
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("اضافة دين لـ ${s.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() }.take(10) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+                label = { Text("مبلغ الدين") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
+            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), label = { Text("ملاحظة (اختياري)") })
+            if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
+            Button({
+                val a = amount.toLongOrNull()
+                if (a == null || a <= 0) { err = "اكتب مبلغ الدين"; return@Button }
+                val lastDay = Calendar.getInstance().apply { set(yy, mm - 1, 1) }.getActualMaximum(Calendar.DAY_OF_MONTH)
+                val key = String.format(java.util.Locale.US, "%04d-%02d-%02d", yy, mm, minOf(dd, lastDay))
+                scope.launch { dao.put(DebtE(UUID.randomUUID().toString(), s.id, a, key, note.trim(), System.currentTimeMillis(), null, true)) }
+                ActLog.add(ctx, "اضافة دين ${money(a)} على ${s.name}")
+                addDebt = false
+            }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("اضافة", fontSize = 17.sp) }
+        }
+    }
+
+    debtOpt?.let { d ->
+        AlertDialog(onDismissRequest = { debtOpt = null }, title = { Text("دين ${showDate(d.month)}") },
+            text = { Text("المبلغ ${money(d.due)} • المتبقي ${money(d.left)}" + if (d.note.isNotBlank()) "\n${d.note}" else "") },
+            confirmButton = { TextButton({ payFor = d; debtOpt = null }) { Text("تسديد") } },
+            dismissButton = {
+                Row {
+                    TextButton({
+                        guard(ctx, "حذف دين") { scope.launch { dao.deleteDebt(d.manualId!!, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دين ${money(d.due)}") }
+                        debtOpt = null
+                    }) { Text("حذف الدين", color = MaterialTheme.colorScheme.error) }
+                    TextButton({ debtOpt = null }) { Text("إغلاق") }
+                }
+            })
     }
 
     payFor?.let { d ->
@@ -116,7 +238,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             scope.launch {
                 val now = System.currentTimeMillis()
                 dao.put(PaymentE(UUID.randomUUID().toString(), s.id, amount, d.month.take(7), note, now, now, null, true))
-                ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name} عن تسعيرة ${mmYYYY(d.month)}")
+                ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name}")
             }
             payFor = null
         }
@@ -127,9 +249,9 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             title = { Text("تفاصيل الدفعة") },
             text = {
                 Column {
-                    InfoLine("المبلغ", money(p.amount)); InfoLine("الشهر", mmYYYY(p.month))
-                    InfoLine("التاريخ", java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US).format(java.util.Date(p.createdAt)))
-                    if (p.note.isNotBlank()) InfoLine("ملاحظة", p.note)
+                    InfoRow("💵", "المبلغ", money(p.amount)); InfoRow("📅", "الشهر", showDate(p.month))
+                    InfoRow("🕒", "التاريخ", java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US).format(java.util.Date(p.createdAt)))
+                    if (p.note.isNotBlank()) InfoRow("📝", "ملاحظة", p.note)
                 }
             },
             confirmButton = {
@@ -151,5 +273,113 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                     TextButton({ detail = null }) { Text("إغلاق") }
                 }
             })
+    }
+}
+
+@Composable
+private fun FormField(value: String, onChange: (String) -> Unit, label: String, icon: String, number: Boolean = false,
+                      max: Int = 100, lines: Int = 1, counter: Boolean = false) {
+    OutlinedTextField(value, { onChange(if (number) it.filter { c -> c.isDigit() }.take(max) else it.take(max)) },
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), label = { Text(label) },
+        leadingIcon = { Text(icon, fontSize = 20.sp) }, singleLine = lines == 1, minLines = lines,
+        supportingText = if (counter) ({ Text("${value.length}/$max") }) else null,
+        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text))
+}
+
+/** Full-screen page for adding (cur == null) or editing a subscriber. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: CoroutineScope, onClose: () -> Unit, onDeleted: () -> Unit = {}) {
+    val ctx = LocalContext.current
+    BackHandler { onClose() }
+    val c0 = Calendar.getInstance().apply { if (cur != null) timeInMillis = cur.createdAt }
+    var name by remember { mutableStateOf(cur?.name ?: "") }
+    var amps by remember { mutableStateOf(cur?.amps?.toString() ?: "") }
+    var serial by remember { mutableStateOf(cur?.serial?.toString() ?: "") }
+    var typeId by remember { mutableStateOf(cur?.typeId ?: b.types.firstOrNull()?.id ?: "") }
+    var phone by remember { mutableStateOf(cur?.phone ?: "") }
+    var note by remember { mutableStateOf(cur?.note ?: "") }
+    var dd by remember { mutableStateOf(c0.get(Calendar.DAY_OF_MONTH)) }
+    var mm by remember { mutableStateOf(c0.get(Calendar.MONTH) + 1) }
+    var yy by remember { mutableStateOf(c0.get(Calendar.YEAR)) }
+    var sheet by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { if (cur == null && serial.isEmpty()) serial = dao.nextSerial().toString() }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        PageTop(if (cur == null) "إضافة مشترك" else "تعديل المشترك", onClose)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))) {
+                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(60.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(name.trim().take(1).ifEmpty { "👤" }, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text(name.ifBlank { "اسم المشترك" }, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text((b.types.firstOrNull { it.id == typeId }?.name ?: "اختر الاشتراك") + " • ${amps.ifEmpty { "0" }} أمبير",
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            FormField(name, { name = it }, "اسم المشترك", "👤", max = 60)
+            FormField(amps, { amps = it }, "عدد الامبيرات", "⚡", number = true, max = 4)
+            FormField(serial, { serial = it }, "رقم الجوزة", "#", number = true, max = 6)
+            OutlinedButton({ sheet = true }, Modifier.fillMaxWidth().height(62.dp), shape = RoundedCornerShape(20.dp)) {
+                Text("🧩", fontSize = 20.sp); Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("الاشتراك", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(b.types.firstOrNull { it.id == typeId }?.name ?: "اختر الاشتراك", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+                Text("▾")
+            }
+            FormField(phone, { phone = it }, "رقم الهاتف", "📞", number = true, max = 11, counter = true)
+            Text("تاريخ الاشتراك", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 4.dp))
+            DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
+            FormField(note, { note = it }, "الملاحظات", "📝", max = 200, lines = 3)
+            if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+            if (cur != null) TextButton({
+                guard(ctx, "حذف مشترك") { scope.launch { dao.deleteSubscriber(cur.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف مشترك: ${cur.name}"); onDeleted() }
+            }, Modifier.fillMaxWidth()) { Text("حذف المشترك", color = MaterialTheme.colorScheme.error) }
+            Spacer(Modifier.height(8.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        Button({
+            val a = amps.toIntOrNull()
+            when {
+                name.isBlank() -> err = "اكتب اسم المشترك"
+                a == null || a <= 0 -> err = "اكتب عدد الامبيرات"
+                typeId.isEmpty() -> err = "اختر الاشتراك (أضف اشتراكاً من الإعدادات أولاً)"
+                else -> {
+                    val lastDay = Calendar.getInstance().apply { set(yy, mm - 1, 1) }.getActualMaximum(Calendar.DAY_OF_MONTH)
+                    val created = Calendar.getInstance().apply { set(yy, mm - 1, minOf(dd, lastDay), 12, 0, 0) }.timeInMillis
+                    val sr = serial.toIntOrNull()
+                    scope.launch {
+                        val now = System.currentTimeMillis()
+                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true))
+                        else dao.put(cur.copy(name = name.trim(), phone = phone.trim(), amps = a, typeId = typeId, note = note.trim(),
+                            serial = sr ?: cur.serial, createdAt = created, updatedAt = now, dirty = true, attempts = 0))
+                    }
+                    onClose()
+                }
+            }
+        }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(28.dp)) {
+            Text(if (cur == null) "إضافة" else "حفظ التغييرات", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+
+    if (sheet) ModalBottomSheet(onDismissRequest = { sheet = false }) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("الاشتراك", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            b.types.forEach { t ->
+                ActionCard("🧩", t.name, "${b.subs.count { it.typeId == t.id }} مشترك",
+                    if (t.id == typeId) "✓" else "اختيار") { typeId = t.id; sheet = false }
+            }
+            Button({ sheet = false }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("اغلاق") }
+        }
     }
 }

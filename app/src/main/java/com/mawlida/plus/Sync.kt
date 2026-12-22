@@ -52,7 +52,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         if (api.userId == null || !mutex.tryLock()) return
         try {
             state.value = SyncState(true, state.value.lastOk, "")
-            if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts(); dao.resetOpsAttempts(); dao.resetAmpAttempts() }
+            if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts(); dao.resetOpsAttempts(); dao.resetAmpAttempts(); dao.resetDebtAttempts() }
             push()
             pushMore()
             pull()
@@ -114,6 +114,14 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             if (e.pushed || e.deletedAt != null) api.patchRow("ops_entries", e.id, JSONObject().put("deleted_at", isoOrNull(e.deletedAt)))
             dao.opsPushed(e.id); dao.opsClean(e.id, e.updatedAt)
         } catch (x: ApiException) { if (offline(x)) throw x; dao.opsFail(e.id) }
+
+        for (a in dao.dirtyDebts(MAX_TRIES)) try {
+            if (!a.pushed) api.insertRow("manual_debts", JSONObject().put("id", a.id).put("owner_id", owner)
+                .put("subscriber_id", a.subscriberId).put("amount", a.amount).put("due_date", a.date).put("note", a.note))
+            api.patchRow("manual_debts", a.id, JSONObject().put("amount", a.amount).put("due_date", a.date).put("note", a.note)
+                .put("deleted_at", isoOrNull(a.deletedAt)))
+            dao.debtPushed(a.id); dao.debtClean(a.id, a.updatedAt)
+        } catch (e: ApiException) { if (offline(e)) throw e; dao.debtFail(a.id) }
 
         for (a in dao.dirtyAmp(MAX_TRIES)) try {
             if (!a.pushed) api.insertRow("amp_prices", JSONObject().put("id", a.id).put("owner_id", owner)
@@ -190,6 +198,12 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             dao.put(OpsE(id, o.getString("kind"), o.optDouble("value", 0.0), o.optString("note", ""),
                 api.parseServerTime(o.getString("created_at")), api.parseServerTime(o.getString("updated_at")),
                 del(o), false, true, 0))
+        }
+        pullTable("manual_debts") { o ->
+            val id = o.getString("id")
+            if (dao.getDebt(id)?.dirty == true) return@pullTable
+            dao.put(DebtE(id, o.getString("subscriber_id"), o.optDouble("amount", 0.0).toLong(), o.getString("due_date"), o.optString("note", ""),
+                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
         }
         pullTable("amp_prices") { o ->
             val id = o.getString("id")

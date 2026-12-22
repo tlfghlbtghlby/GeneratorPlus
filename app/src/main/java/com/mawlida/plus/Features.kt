@@ -58,12 +58,12 @@ fun waLink(phone: String, text: String): String {
 }
 
 /** Everything the screens need, worked out once per change. */
-data class DebtRow(val month: String, val due: Long, val paid: Long, val left: Long)
+data class DebtRow(val month: String, val due: Long, val paid: Long, val left: Long, val manualId: String? = null, val note: String = "")
 
 class Book(
     val types: List<SubTypeE>, val subs: List<SubscriberE>, val pays: List<PaymentE>, val month: String,
     val res: List<ResourceE> = emptyList(), val wallet: List<WalletE> = emptyList(),
-    val prices: List<AmpPriceE> = emptyList()
+    val prices: List<AmpPriceE> = emptyList(), val manual: List<DebtE> = emptyList()
 ) {
     private val price = types.associate { it.id to it.ampPrice }
     /** Price for a month = sum of all pricings added for that month (e.g. 6000 then another 5000); if none, the type's base price. */
@@ -72,23 +72,28 @@ class Book(
     fun dueIn(s: SubscriberE, m: String) = s.amps.toLong() * priceAt(s.typeId, m)
     fun paidIn(s: SubscriberE, m: String) = pays.filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
     /** Every pricing added for the subscriber's type is its own charge (dated), never merged; payments settle the oldest first. */
+    private class Ch(val date: String, val amount: Long, val manualId: String? = null, val note: String = "")
     fun charges(s: SubscriberE): List<DebtRow> {
         val start = monthKeyOf(s.createdAt); val end = currentMonth()
-        val own = prices.filter { it.typeId == s.typeId && it.month.take(7) in start..end }
-        val list = ArrayList<Triple<String, Long, Int>>() // date, amount, order
-        own.forEach { list.add(Triple(if (it.month.length == 7) it.month + "-01" else it.month, s.amps.toLong() * it.price, 0)) }
+        val since = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(s.createdAt))
+        fun full(m: String) = if (m.length == 7) "$m-01" else m
+        // pricings dated before the subscriber joined are not charged to him automatically; the owner adds a manual debt instead
+        val own = prices.filter { it.typeId == s.typeId && it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) }
+        val list = ArrayList<Ch>()
+        own.forEach { list.add(Ch(full(it.month), s.amps.toLong() * it.price)) }
         val base = price[s.typeId] ?: 0L
         if (base > 0) {
             var m = start; var n = 0
             while (m <= end && n < 120) {
-                if (own.none { it.month.startsWith(m) }) list.add(Triple("$m-01", s.amps.toLong() * base, 0))
+                if (prices.none { it.typeId == s.typeId && it.month.startsWith(m) }) list.add(Ch("$m-01", s.amps.toLong() * base))
                 m = shiftMonth(m, 1); n++
             }
         }
+        manual.filter { it.subscriberId == s.id }.forEach { list.add(Ch(it.date, it.amount, it.id, it.note)) }
         var rest = pays.filter { it.subscriberId == s.id }.sumOf { it.amount }
-        return list.sortedBy { it.first }.map { (d, amt, _) ->
-            val p = minOf(rest, amt); rest -= p
-            DebtRow(d, amt, p, amt - p)
+        return list.sortedBy { it.date }.map { c ->
+            val p = minOf(rest, c.amount); rest -= p
+            DebtRow(c.date, c.amount, p, c.amount - p, c.manualId, c.note)
         }
     }
     fun debts(s: SubscriberE): List<DebtRow> = charges(s).filter { it.left > 0 }
@@ -134,9 +139,10 @@ fun OwnerShell(
     val res by dao.resources().collectAsState(initial = emptyList())
     val wallet by dao.wallet().collectAsState(initial = emptyList())
     val prices by dao.ampPrices().collectAsState(initial = emptyList())
+    val manual by dao.manualDebts().collectAsState(initial = emptyList())
     var month by remember { mutableStateOf(currentMonth()) }
     var tab by remember { mutableStateOf(0) }
-    val book = remember(types, subs, pays, res, wallet, prices, month) { Book(types, subs, pays, month, res, wallet, prices) }
+    val book = remember(types, subs, pays, res, wallet, prices, manual, month) { Book(types, subs, pays, month, res, wallet, prices, manual) }
 
     val ops by dao.ops().collectAsState(initial = emptyList())
     val alerts = remember(ops) { if (limited) emptyList() else opsAlerts(ctx, ops) }
@@ -249,6 +255,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
         SubscriberPage(b, openId!!, dao, scope, readOnly) { openId = null }
         return
     }
+    if (adding) { SubscriberFormPage(null, b, dao, scope, { adding = false }); return }
     val list = b.subs.filter { q.isBlank() || it.name.contains(q, true) || it.phone.contains(q) || it.serial.toString() == q.trim() }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -287,13 +294,6 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
         }
     }
 
-    if (adding) SubscriberDialog(null, b.types, onClose = { adding = false }, onDelete = {}) { name, phone, amps, typeId, note ->
-        scope.launch {
-            val now = System.currentTimeMillis()
-            dao.put(SubscriberE(newId(), dao.nextSerial(), name, phone, amps, typeId, note, now, now, null, true))
-        }
-        adding = false
-    }
     editing?.let { cur ->
         SubscriberDialog(cur, b.types, onClose = { editing = null },
             onDelete = { guard(ctxA, "حذف مشترك") { scope.launch { dao.deleteSubscriber(cur.id, System.currentTimeMillis()) }; ActLog.add(ctxA, "حذف مشترك: ${cur.name}") }; editing = null }
