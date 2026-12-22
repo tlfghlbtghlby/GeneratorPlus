@@ -69,6 +69,7 @@ object MoliImport {
     private fun Map<String, Any?>.b(k: String) = l(k) != 0L
 
     suspend fun import(ctx: Context, uri: Uri, dao: AppDao): ImportResult = withContext(Dispatchers.IO) {
+        RestoreJob.stage("قراءة الملف", 2)
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("تعذّر قراءة الملف")
         if (bytes.size < 100 || String(bytes, 0, 4, Charsets.ISO_8859_1) != "MOLI") throw Exception("هذا الملف ليس نسخة احتياطية صالحة")
         val bb = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
@@ -79,29 +80,34 @@ object MoliImport {
         var gs = ms + metaLen
         if (!isGz(gs)) { gs = -1; for (i in 16 until bytes.size - 3) if (isGz(i)) { gs = i; break } }
         if (gs < 0) throw Exception("بنية الملف غير مدعومة")
+        RestoreJob.stage("فك الضغط", 8)
         val dbBytes = GZIPInputStream(ByteArrayInputStream(bytes, gs, minOf(dataLen, bytes.size - gs))).use { it.readBytes() }
         val f = File(ctx.cacheDir, "import_${System.nanoTime()}.db")
         f.writeBytes(dbBytes)
         val db = android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
         try {
+            RestoreJob.stage("تحليل الملف", 18)
+            val total = listOf("Subscription", "Board", "Phase", "Rate", "Subscriber", "Invoice", "Expense", "WalletTransaction").sumOf {
+                try { android.database.DatabaseUtils.queryNumEntries(db, it).toInt() } catch (e: Exception) { 0 } }
+            RestoreJob.begin(total, 20)
             val now = System.currentTimeMillis()
             val notes = ArrayList<String>()
             val counts = ArrayList<Pair<String, Int>>()
 
             val subscriptions = rows(db, "Subscription")
-            subscriptions.forEach { dao.put(SubTypeE(uid(it.s("id")), it.s("name") ?: "اشتراك", 0, now, null, true)) }
+            subscriptions.forEach { RestoreJob.tick(); dao.put(SubTypeE(uid(it.s("id")), it.s("name") ?: "اشتراك", 0, now, null, true)) }
             counts.add("الاشتراكات" to subscriptions.size)
 
             val boards = rows(db, "Board").sortedBy { it.l("orderIndex") }
-            boards.forEach { dao.put(BoardE(uid(it.s("id")), it.s("name") ?: "بورد", now, null, true)) }
+            boards.forEach { RestoreJob.tick(); dao.put(BoardE(uid(it.s("id")), it.s("name") ?: "بورد", now, null, true)) }
             counts.add("البوردات" to boards.size)
             val phases = rows(db, "Phase")
-            phases.forEach { dao.put(FuseE(uid(it.s("id")), uid(it.s("boardId")), it.s("name") ?: "فيز", now, null, true)) }
+            phases.forEach { RestoreJob.tick(); dao.put(FuseE(uid(it.s("id")), uid(it.s("boardId")), it.s("name") ?: "فيز", now, null, true)) }
             counts.add("الفيزات" to phases.size)
 
             val rates = rows(db, "Rate")
             rates.forEach {
-                dao.put(AmpPriceE(uid(it.s("id")), uid(it.s("subscriptionId")), (it.s("date") ?: "").take(10), it.l("amperCost"), now, null, true))
+                RestoreJob.tick(); dao.put(AmpPriceE(uid(it.s("id")), uid(it.s("subscriptionId")), (it.s("date") ?: "").take(10), it.l("amperCost"), now, null, true))
             }
             counts.add("التسعيرات" to rates.size)
             val rateById = rates.associateBy { it.s("id") }
@@ -120,7 +126,7 @@ object MoliImport {
                     boardId = it.s("boardId")?.let { x -> uid(x) } ?: "", fuseId = it.s("phaseId")?.let { x -> uid(x) } ?: "",
                     fixedAmount = it.l("fixedDueAmount"), isFree = it.b("isFree"))
                 subById[it.s("id")] = e
-                dao.put(e)
+                RestoreJob.tick(); dao.put(e)
             }
             counts.add("المشتركون" to subs.size)
 
@@ -131,7 +137,7 @@ object MoliImport {
                 val method = it.s("paymentMethod") ?: "CASH"
                 val note = "وصل ${it.s("number") ?: ""}" + if (method != "CASH") " ($method)" else ""
                 val created = ts(it.s("createdAt"), now)
-                dao.put(PaymentE(uid(it.s("id")), sub.id, it.l("amount"), (it.s("rateDate") ?: "").take(7).ifEmpty { monthKeyOf(created) },
+                RestoreJob.tick(); dao.put(PaymentE(uid(it.s("id")), sub.id, it.l("amount"), (it.s("rateDate") ?: "").take(7).ifEmpty { monthKeyOf(created) },
                     note.trim(), created, now, null, true))
             }
             counts.add("التسديدات" to invoices.size)
@@ -149,7 +155,7 @@ object MoliImport {
                 val extra = d.l("amount") - derived
                 if (extra > 0) {
                     val date = rateDate ?: (d.s("createdAt") ?: "").take(10).ifEmpty { since }
-                    dao.put(DebtE(uid("due:" + d.s("id")), sub.id, extra, date, d.s("description") ?: "مستحق مستورد", now, null, true))
+                    RestoreJob.tick(); dao.put(DebtE(uid("due:" + d.s("id")), sub.id, extra, date, d.s("description") ?: "مستحق مستورد", now, null, true))
                     extraDebts++
                 }
             }
@@ -168,7 +174,7 @@ object MoliImport {
                 }
                 val created = ts(it.s("createdAt"), now)
                 val q = if (it.l("quantity") > 0) " (الكمية ${it.l("quantity")})" else ""
-                dao.put(ResourceE(uid(it.s("id")), kind, it.l("cost"), monthKeyOf(created), ((it.s("description") ?: it.s("type") ?: "") + q).trim(), created, now, null, true))
+                RestoreJob.tick(); dao.put(ResourceE(uid(it.s("id")), kind, it.l("cost"), monthKeyOf(created), ((it.s("description") ?: it.s("type") ?: "") + q).trim(), created, now, null, true))
             }
             counts.add("المصاريف" to expenses.size)
 
@@ -177,7 +183,7 @@ object MoliImport {
                 val t = (it.s("type") ?: "").uppercase(Locale.US)
                 val kind = if (t.contains("WITHDRAW") || t.contains("EXPENSE") || t.contains("SETTLE")) "withdraw" else "deposit"
                 val note = it.s("description") ?: if (t.contains("INVOICE")) "تسديد فاتورة" else (it.s("type") ?: "")
-                dao.put(WalletE(uid(it.s("id")), kind, it.l("amount"), note, ts(it.s("createdAt"), now), now, null, true))
+                RestoreJob.tick(); dao.put(WalletE(uid(it.s("id")), kind, it.l("amount"), note, ts(it.s("createdAt"), now), now, null, true))
             }
             counts.add("حركات المحفظة" to wallet.size)
 
@@ -243,8 +249,9 @@ suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
     each("res") { o -> res.add(ResourceE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
     each("wal") { o -> wal.add(WalletE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.optString("note"), o.optLong("c", now), now, null, true, type = o.optString("type"), withAcc = o.optString("acc"))) }
     each("debts") { o -> debts.add(DebtE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("date"), o.optString("note"), now, null, true)) }
-    types.forEach { dao.put(it) }; boards.forEach { dao.put(it) }; fuses.forEach { dao.put(it) }; subs.forEach { dao.put(it) }
-    prices.forEach { dao.put(it) }; pays.forEach { dao.put(it) }; res.forEach { dao.put(it) }; wal.forEach { dao.put(it) }; debts.forEach { dao.put(it) }
+    RestoreJob.begin(types.size + boards.size + fuses.size + subs.size + prices.size + pays.size + res.size + wal.size + debts.size, 10)
+    types.forEach { RestoreJob.tick(); dao.put(it) }; boards.forEach { RestoreJob.tick(); dao.put(it) }; fuses.forEach { RestoreJob.tick(); dao.put(it) }; subs.forEach { RestoreJob.tick(); dao.put(it) }
+    prices.forEach { RestoreJob.tick(); dao.put(it) }; pays.forEach { RestoreJob.tick(); dao.put(it) }; res.forEach { RestoreJob.tick(); dao.put(it) }; wal.forEach { RestoreJob.tick(); dao.put(it) }; debts.forEach { RestoreJob.tick(); dao.put(it) }
     out.add("الاشتراكات" to types.size); out.add("البوردات" to boards.size); out.add("الفيزات" to fuses.size)
     out.add("المشتركون" to subs.size); out.add("التسعيرات" to prices.size); out.add("التسديدات" to pays.size)
     out.add("المصاريف" to res.size); out.add("حركات المحفظة" to wal.size); out.add("الديون" to debts.size)
@@ -255,31 +262,14 @@ suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
 fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) {
     val ctx = LocalContext.current
     BackHandler { onBack() }
-    var busy by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<ImportResult?>(null) }
     var info by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     val bookNow by rememberUpdatedState(book)
     var csvKind by remember { mutableStateOf("subs") }
+    val busy = RestoreJob.running
+    val result = RestoreJob.result
     DisposableEffect(Unit) {
-        FilePick.cb = { uri ->
-            busy = true; err = ""; info = ""; result = null
-            scope.launch {
-                try {
-                    val head = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)?.use { it.readNBytes(4) } ?: ByteArray(0) }
-                    if (String(head, Charsets.ISO_8859_1) == "MOLI") result = MoliImport.import(ctx, uri, dao)
-                    else {
-                        val text = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: "" }
-                        val j = try { JSONObject(text.trim()) } catch (e: Exception) { throw Exception("هذا الملف ليس نسخة احتياطية صالحة") }
-                        if (!j.has("subs") && !j.has("types")) throw Exception("هذا الملف ليس نسخة احتياطية صالحة")
-                        val c = restoreOwn(dao, j)
-                        ActLog.add(ctx, "استعادة نسخة احتياطية")
-                        result = ImportResult("", c.filter { it.second > 0 }, if (c.all { it.second == 0 }) listOf("لا يوجد جديد للاستعادة، كل ما في الملف موجود عندك") else emptyList())
-                    }
-                } catch (e: Exception) { err = e.message ?: "تعذّرت الاستعادة" }
-                busy = false
-            }
-        }
+        FilePick.cb = { uri -> info = ""; err = ""; RestoreJob.start(ctx, uri, dao) }
         FilePick.save = { uri ->
             scope.launch {
                 try {
@@ -370,11 +360,20 @@ fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Un
                     }
                 }
             }
-            if (busy) Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(28.dp)); Spacer(Modifier.width(12.dp)); Text("جارٍ الاستعادة...")
+            if (busy) Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("جارٍ الاستعادة: ${RestoreJob.stage}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                        Text("${RestoreJob.percent}%", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    }
+                    LinearProgressIndicator(progress = { RestoreJob.percent / 100f }, Modifier.fillMaxWidth().height(10.dp), strokeCap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    Text("يمكنك الخروج من هذه الصفحة أو من التطبيق، تستمر الاستعادة ولا يضيع شيء.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (info.isNotEmpty()) Text("✅ $info", fontWeight = FontWeight.Bold)
             if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+            if (RestoreJob.error.isNotEmpty()) Text(RestoreJob.error, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
             result?.let { r ->
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))) {
@@ -382,6 +381,7 @@ fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Un
                         Text("✅ تمت الاستعادة" + if (r.owner.isNotBlank()) " (${r.owner})" else "", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         r.counts.forEach { (k, v) -> Row { Text(k, Modifier.weight(1f)); Text("$v", fontWeight = FontWeight.Bold) } }
                         r.notes.forEach { Text("• $it", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        TextButton({ RestoreJob.dismiss() }) { Text("إخفاء") }
                     }
                 }
             }
