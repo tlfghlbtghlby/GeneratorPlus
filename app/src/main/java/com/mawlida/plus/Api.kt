@@ -236,6 +236,9 @@ class Api(ctx: Context) {
     }
     suspend fun createInvite(name: String): String =
         call("POST", rest("rpc/create_accountant_invite"), JSONObject().put("p_name", name).toString()).trim().trim('"')
+    /** A fresh single-use code for an accountant who already exists (lost phone or deleted app); older logins stop working when it is used. */
+    suspend fun reissueCode(accId: String): String =
+        call("POST", rest("rpc/reissue_accountant_code"), JSONObject().put("p_acc", accId).toString()).trim().trim('"')
     /** Signs in an accountant with only the code the owner gave them; returns the owner id. The code works once. */
     suspend fun accountantLogin(code: String): String {
         val (st, t) = raw("POST", "$SUPABASE_URL/functions/v1/accountant-login", JSONObject().put("code", code).toString(), auth = false)

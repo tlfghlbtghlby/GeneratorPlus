@@ -453,6 +453,14 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                                     Text(bd.name, fontSize = 14.sp)
                                 }
                             }
+                            OutlinedButton({
+                                scope.launch {
+                                    try { code = api.reissueCode(id); msg = "" }
+                                    catch (e: Exception) { msg = "تعذر إنشاء الرمز" }
+                                }
+                            }, Modifier.fillMaxWidth()) { Text("رمز دخول جديد (ضاع الرمز أو حُذف التطبيق)") }
+                            Text("الرمز الجديد يُدخله بالحساب نفسه وبصلاحياته نفسها، وعند استعماله يخرج من أي جهاز دخل به سابقاً. يظهر الرمز أعلى الشاشة.",
+                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             OutlinedButton({ askDel = id }, Modifier.fillMaxWidth()) { Text("حذف المحاسب", color = MaterialTheme.colorScheme.error) }
                             Text("تسجيل التسديدات تُفرض من الخادم نفسه، والبقية تُخفى من واجهة المحاسب. لا يستطيع المحاسب الحذف ولا التعديل في أي حال.",
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
