@@ -434,7 +434,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                 if (v <= 0 || v > left) { msg = "المبلغ غير صحيح"; taking = null; return@TextButton }
                 scope.launch {
                     val now = System.currentTimeMillis()
-                    dao.put(WalletE(newId(), "deposit", v, "استلام من المحاسب ${o.optString("name")} ⟦acc:$id⟧", now, now, null, true))
+                    dao.put(WalletE(java.util.UUID.randomUUID().toString(), "deposit", v, "استلام من المحاسب ${o.optString("name")} ⟦acc:$id⟧", now, now, null, true))
                     ActLog.add(ctx, "استلام ${money(v)} من المحاسب ${o.optString("name")}")
                     taking = null
                 }
