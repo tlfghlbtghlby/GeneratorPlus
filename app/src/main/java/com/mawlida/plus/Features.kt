@@ -58,14 +58,41 @@ fun waLink(phone: String, text: String): String {
 }
 
 /** Everything the screens need, worked out once per change. */
+data class DebtRow(val month: String, val due: Long, val paid: Long, val left: Long)
+
 class Book(
     val types: List<SubTypeE>, val subs: List<SubscriberE>, val pays: List<PaymentE>, val month: String,
-    val res: List<ResourceE> = emptyList(), val wallet: List<WalletE> = emptyList()
+    val res: List<ResourceE> = emptyList(), val wallet: List<WalletE> = emptyList(),
+    val prices: List<AmpPriceE> = emptyList()
 ) {
     private val price = types.associate { it.id to it.ampPrice }
+    /** The price in force for a month: the latest entry up to that month, else the type's base price. */
+    fun priceAt(typeId: String, m: String): Long =
+        prices.filter { it.typeId == typeId && it.month <= m }.maxByOrNull { it.month }?.price ?: (price[typeId] ?: 0L)
+    fun dueIn(s: SubscriberE, m: String) = s.amps.toLong() * priceAt(s.typeId, m)
+    fun paidIn(s: SubscriberE, m: String) = pays.filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
+    /** Months (from the subscriber's first month to now) that are not fully paid. */
+    fun debts(s: SubscriberE): List<DebtRow> {
+        val out = ArrayList<DebtRow>()
+        var m = monthKeyOf(s.createdAt); val end = currentMonth()
+        var n = 0
+        while (m <= end && n < 120) {
+            val d = dueIn(s, m); val p = paidIn(s, m)
+            if (d > p) out.add(DebtRow(m, d, p, d - p))
+            m = shiftMonth(m, 1); n++
+        }
+        return out
+    }
+    fun debtTotal(s: SubscriberE) = debts(s).sumOf { it.left }
+    /** Money paid beyond what was due, over all months. */
+    fun balanceOf(s: SubscriberE): Long {
+        var due = 0L; var m = monthKeyOf(s.createdAt); val end = currentMonth(); var n = 0
+        while (m <= end && n < 120) { due += dueIn(s, m); m = shiftMonth(m, 1); n++ }
+        return (pays.filter { it.subscriberId == s.id }.sumOf { it.amount } - due).coerceAtLeast(0)
+    }
     val active = subs.filter { monthKeyOf(it.createdAt) <= month }
     fun typeName(s: SubscriberE) = types.firstOrNull { it.id == s.typeId }?.name ?: "—"
-    fun due(s: SubscriberE) = s.amps.toLong() * (price[s.typeId] ?: 0L)
+    fun due(s: SubscriberE) = dueIn(s, month)
     fun paid(s: SubscriberE) = pays.filter { it.subscriberId == s.id && it.month == month }.sumOf { it.amount }
     fun left(s: SubscriberE) = (due(s) - paid(s)).coerceAtLeast(0)
     val totalDue get() = active.sumOf { due(it) }
@@ -100,9 +127,10 @@ fun OwnerShell(
     val pays by dao.payments().collectAsState(initial = emptyList())
     val res by dao.resources().collectAsState(initial = emptyList())
     val wallet by dao.wallet().collectAsState(initial = emptyList())
+    val prices by dao.ampPrices().collectAsState(initial = emptyList())
     var month by remember { mutableStateOf(currentMonth()) }
     var tab by remember { mutableStateOf(0) }
-    val book = remember(types, subs, pays, res, wallet, month) { Book(types, subs, pays, month, res, wallet) }
+    val book = remember(types, subs, pays, res, wallet, prices, month) { Book(types, subs, pays, month, res, wallet, prices) }
 
     val ops by dao.ops().collectAsState(initial = emptyList())
     val alerts = remember(ops) { if (limited) emptyList() else opsAlerts(ctx, ops) }
@@ -127,15 +155,15 @@ fun OwnerShell(
             val now = System.currentTimeMillis()
             listOf("عادي", "ذهبي", "تجاري").forEach { dao.put(SubTypeE(newId(), it, 0, now, null, true)) }
         }
-        while (true) { kotlinx.coroutines.delay(300_000); sync.run() }
+        while (true) { kotlinx.coroutines.delay(300_000); if (LocalPrefs.autoSync(ctx)) sync.run() }
     }
     // Any local change is sent shortly after it is saved.
-    LaunchedEffect(dirty) { if (dirty > 0) { kotlinx.coroutines.delay(800); sync.run() } }
+    LaunchedEffect(dirty) { if (dirty > 0 && LocalPrefs.autoSync(ctx)) { kotlinx.coroutines.delay(800); sync.run() } }
     // Coming back online triggers a sync.
     DisposableEffect(sync) {
         val cm = ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         val cb = object : android.net.ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: android.net.Network) { scope.launch { sync.run() } }
+            override fun onAvailable(network: android.net.Network) { if (LocalPrefs.autoSync(ctx)) scope.launch { sync.run() } }
         }
         try { cm.registerDefaultNetworkCallback(cb) } catch (e: Exception) { }
         onDispose { try { cm.unregisterNetworkCallback(cb) } catch (e: Exception) { } }
@@ -210,6 +238,11 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
     var q by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<SubscriberE?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var openId by remember { mutableStateOf<String?>(null) }
+    if (openId != null && b.subs.any { it.id == openId }) {
+        SubscriberPage(b, openId!!, dao, scope, readOnly) { openId = null }
+        return
+    }
     val list = b.subs.filter { q.isBlank() || it.name.contains(q, true) || it.phone.contains(q) || it.serial.toString() == q.trim() }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -227,7 +260,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
             if (list.isEmpty()) Text("لا يوجد مشتركون بعد", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.fillMaxSize()) {
                 items(list, key = { it.id }) { s ->
-                    Row(Modifier.fillMaxWidth().border(0.5.dp, line).clickable(enabled = !readOnly) { editing = s }.padding(vertical = 14.dp),
+                    Row(Modifier.fillMaxWidth().border(0.5.dp, line).clickable { openId = s.id }.padding(vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(s.serial.toString(), Modifier.weight(0.13f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         Text(s.name, Modifier.weight(0.47f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
@@ -349,7 +382,7 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
                             Text("${s.serial}. ${s.name}", fontWeight = FontWeight.Bold)
                             Text("المتبقي ${money(b.left(s))}", fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
                         }
-                        if (s.phone.isNotBlank()) TextButton({
+                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx)) TextButton({
                             openLink(ctx, waLink(s.phone, reminderText(ctx, s.name, money(b.left(s)), monthLabel(month))))
                         }) { Text("تذكير") }
                         Button({ paying = s }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("دفعة") }
@@ -366,7 +399,10 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
                             Text(money(p.amount) + if (p.note.isNotBlank()) " • ${p.note}" else "", fontSize = 13.sp)
                         }
                         TextButton({ scope.launch {
-                            val r = printText(ctx, receiptText(ctx, "مولدة بلس", byId[p.subscriberId]?.name ?: "", money(p.amount), monthLabel(month)), qr = byId[p.subscriberId]?.token?.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+                            val r = printText(ctx, receiptText(ctx, "مولدة بلس", byId[p.subscriberId]?.name ?: "", money(p.amount), monthLabel(month),
+                                serial = byId[p.subscriberId]?.serial ?: 0, amps = byId[p.subscriberId]?.amps ?: 0,
+                                ampPrice = byId[p.subscriberId]?.let { b.priceAt(it.typeId, month) } ?: 0L,
+                                debt = byId[p.subscriberId]?.let { b.debtTotal(it) } ?: -1L), qr = byId[p.subscriberId]?.token?.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
                             android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show() } }) { Text("طباعة") }
                         if (canDelete) TextButton({ guard(ctx, "حذف دفعة") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دفعة ${money(p.amount)}") } }) {
                             Text("حذف", color = MaterialTheme.colorScheme.error)

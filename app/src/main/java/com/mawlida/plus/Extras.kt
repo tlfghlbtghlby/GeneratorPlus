@@ -54,6 +54,17 @@ object LocalPrefs {
     fun setServiceInterval(c: Context, v: Int) = sp(c).edit().putInt("service_hours", v).apply()
     fun receiptFooter(c: Context) = sp(c).getString("receipt_footer", "شكراً لكم") ?: ""
     fun setReceiptFooter(c: Context, v: String) = sp(c).edit().putString("receipt_footer", v).apply()
+    fun gen(c: Context) = sp(c).getString("gen_name", "") ?: ""
+    fun setGen(c: Context, v: String) = sp(c).edit().putString("gen_name", v).apply()
+    fun accName(c: Context) = sp(c).getString("acc_name", "") ?: ""
+    fun setAccName(c: Context, v: String) = sp(c).edit().putString("acc_name", v).apply()
+    fun autoSync(c: Context) = sp(c).getBoolean("auto_sync", true)
+    fun setAutoSync(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_sync", v).apply()
+    fun waOn(c: Context) = sp(c).getBoolean("wa_on", true)
+    fun setWaOn(c: Context, v: Boolean) = sp(c).edit().putBoolean("wa_on", v).apply()
+    /** Which lines the receipt prints (all on by default). */
+    fun rf(c: Context, k: String) = sp(c).getBoolean("rf_$k", true)
+    fun setRf(c: Context, k: String, v: Boolean) = sp(c).edit().putBoolean("rf_$k", v).apply()
 }
 
 const val STATEMENT_URL = "https://tlfghlbtghlby.github.io/policy/generatorplus/s.html?t="
@@ -301,7 +312,7 @@ suspend fun printText(ctx: Context, text: String, qr: String? = null): String = 
     val addr = LocalPrefs.printer(ctx)
     if (addr.isEmpty()) return@withContext "اختر الطابعة أولاً من إعدادات الطابعة"
     try {
-        val bmp = renderReceipt(ctx, text, qr, if (LocalPrefs.paper(ctx) == "80") 576 else 384)
+        val bmp = renderReceipt(ctx, text, qr, when (LocalPrefs.paper(ctx)) { "80" -> 576; "48" -> 320; else -> 384 })
         val dev = BluetoothAdapter.getDefaultAdapter()?.getRemoteDevice(addr) ?: return@withContext "البلوتوث غير متاح"
         val sock = dev.createRfcommSocketToServiceRecord(UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
         sock.connect()
@@ -318,11 +329,26 @@ suspend fun printText(ctx: Context, text: String, qr: String? = null): String = 
     } catch (e: Exception) { "تعذرت الطباعة، تأكد من تشغيل الطابعة وإقرانها" }
 }
 
-fun receiptText(ctx: Context, shop: String, name: String, amount: String, month: String): String {
-    val title = LocalPrefs.receiptTitle(ctx).ifBlank { shop }
-    val w = if (LocalPrefs.paper(ctx) == "80") 48 else 32
+fun receiptText(
+    ctx: Context, shop: String, name: String, amount: String, month: String,
+    serial: Int = 0, amps: Int = 0, ampPrice: Long = 0, debt: Long = -1
+): String {
+    val gen = LocalPrefs.gen(ctx).ifBlank { shop }
+    val title = if (LocalPrefs.rf(ctx, "gen")) gen else "وصل تسديد"
+    val w = when (LocalPrefs.paper(ctx)) { "80" -> 48; "48" -> 26; else -> 32 }
     val line = "-".repeat(w)
-    return "$title\n$line\nالمشترك: $name\nالشهر: $month\nالمبلغ: $amount\n$line\n${LocalPrefs.receiptFooter(ctx)}\n"
+    val sb = StringBuilder("$title\n$line\nالمشترك: $name\n")
+    if (serial > 0 && LocalPrefs.rf(ctx, "serial")) sb.append("رقم الجوزة: $serial\n")
+    if (amps > 0 && LocalPrefs.rf(ctx, "amps")) sb.append("عدد الأمبيرات: $amps\n")
+    if (ampPrice > 0 && LocalPrefs.rf(ctx, "price")) sb.append("سعر الأمبير: ${money(ampPrice)}\n")
+    if (LocalPrefs.rf(ctx, "month")) sb.append("شهر التسديد: $month\n")
+    if (LocalPrefs.rf(ctx, "amount")) sb.append("المبلغ المسدد: $amount\n")
+    if (debt >= 0 && LocalPrefs.rf(ctx, "debt")) sb.append("الديون المستحقة: ${money(debt)}\n")
+    val acc = LocalPrefs.accName(ctx)
+    if (acc.isNotBlank() && LocalPrefs.rf(ctx, "acct")) sb.append("المحاسب: $acc\n")
+    sb.append(line).append("\n")
+    if (LocalPrefs.rf(ctx, "note") && LocalPrefs.receiptFooter(ctx).isNotBlank()) sb.append(LocalPrefs.receiptFooter(ctx)).append("\n")
+    return sb.toString()
 }
 
 // ---------- accountants (each has their own login, linked by an invitation code) ----------

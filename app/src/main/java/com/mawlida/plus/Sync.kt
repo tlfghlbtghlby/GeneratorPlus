@@ -52,7 +52,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         if (api.userId == null || !mutex.tryLock()) return
         try {
             state.value = SyncState(true, state.value.lastOk, "")
-            if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts(); dao.resetOpsAttempts() }
+            if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts(); dao.resetOpsAttempts(); dao.resetAmpAttempts() }
             push()
             pushMore()
             pull()
@@ -114,6 +114,14 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             if (e.pushed || e.deletedAt != null) api.patchRow("ops_entries", e.id, JSONObject().put("deleted_at", isoOrNull(e.deletedAt)))
             dao.opsPushed(e.id); dao.opsClean(e.id, e.updatedAt)
         } catch (x: ApiException) { if (offline(x)) throw x; dao.opsFail(e.id) }
+
+        for (a in dao.dirtyAmp(MAX_TRIES)) try {
+            if (!a.pushed) api.insertRow("amp_prices", JSONObject().put("id", a.id).put("owner_id", owner)
+                .put("sub_type_id", a.typeId).put("month", a.month + "-01").put("price", a.price))
+            api.patchRow("amp_prices", a.id, JSONObject().put("price", a.price).put("month", a.month + "-01")
+                .put("deleted_at", isoOrNull(a.deletedAt)))
+            dao.ampPushed(a.id); dao.ampClean(a.id, a.updatedAt)
+        } catch (e: ApiException) { if (offline(e)) throw e; dao.ampFail(a.id) }
 
         for (w in dao.dirtyWal(MAX_TRIES)) try {
             if (!w.pushed) api.insertRow("wallet_entries", JSONObject().put("id", w.id).put("owner_id", owner)
@@ -182,6 +190,12 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             dao.put(OpsE(id, o.getString("kind"), o.optDouble("value", 0.0), o.optString("note", ""),
                 api.parseServerTime(o.getString("created_at")), api.parseServerTime(o.getString("updated_at")),
                 del(o), false, true, 0))
+        }
+        pullTable("amp_prices") { o ->
+            val id = o.getString("id")
+            if (dao.getAmp(id)?.dirty == true) return@pullTable
+            dao.put(AmpPriceE(id, o.getString("sub_type_id"), o.getString("month").take(7), o.optDouble("price", 0.0).toLong(),
+                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
         }
         pullTable("wallet_entries") { o ->
             val id = o.getString("id")

@@ -2,6 +2,8 @@ package com.mawlida.plus
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,11 +23,11 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
-private fun PlanCard(icon: String, title: String, sub: String, onDetails: () -> Unit) {
+fun ActionCard(icon: String, title: String, sub: String, button: String = "التفاصيل", danger: Boolean = false, onDetails: () -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(52.dp)) {
+            Surface(shape = RoundedCornerShape(16.dp), color = if (danger) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(52.dp)) {
                 Box(contentAlignment = Alignment.Center) { Text(icon, fontSize = 24.sp) }
             }
             Spacer(Modifier.width(14.dp))
@@ -34,17 +36,18 @@ private fun PlanCard(icon: String, title: String, sub: String, onDetails: () -> 
                 Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Button(onDetails, shape = RoundedCornerShape(18.dp), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp)) {
-                Text("التفاصيل", fontSize = 15.sp)
+                Text(button, fontSize = 15.sp)
             }
         }
     }
 }
 
 @Composable
-private fun TopBar(title: String, onBack: () -> Unit) {
+fun PageTop(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onBack) { Text("→", fontSize = 26.sp) }
-        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        actions()
     }
 }
 
@@ -55,46 +58,132 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
     val ctx = LocalContext.current
     var view by remember { mutableStateOf("list") } // list | detail | members | move
     var curId by remember { mutableStateOf("") }
+    var priceId by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var editSub by remember { mutableStateOf<SubscriberE?>(null) }
     val cur = b.types.firstOrNull { it.id == curId }
     val membersOf = { t: SubTypeE -> b.subs.filter { it.typeId == t.id } }
-    BackHandler { if (view == "list") onBack() else view = if (view == "detail") "list" else "detail" }
+    BackHandler { if (view == "list") onBack() else view = if (view == "detail" || view == "addprice") "list" else "detail" }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         when {
             view == "list" -> {
-                TopBar(if (mode == "prices") "تسعيرة الأمبير" else "الاشتراكات", onBack)
+                PageTop(if (mode == "prices") "تسعيرة الأمبير" else "الاشتراكات", onBack)
                 if (mode == "prices") Text("سعر الأمبير الواحد لكل اشتراك. أي اشتراك جديد يظهر هنا تلقائياً لتحدد سعره.",
                     fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(b.types, key = { it.id }) { t ->
-                        PlanCard("🧩", if (mode == "prices") t.name else t.name,
-                            if (mode == "prices") (if (t.ampPrice > 0) money(t.ampPrice) + " للأمبير" else "لم يُحدد السعر بعد")
+                        ActionCard("🧩", if (mode == "prices") t.name else t.name,
+                            if (mode == "prices") "${b.prices.count { it.typeId == t.id } + if (t.ampPrice > 0) 1 else 0} تسعيرة"
                             else "${membersOf(t).size} مشترك") { curId = t.id; view = "detail" }
                     }
+                }
+                if (mode == "prices") Button({ view = "addprice"; curId = "" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) {
+                    Text("إضافة تسعيرة", fontSize = 17.sp)
                 }
                 if (mode == "types") Button({ adding = true }, Modifier.fillMaxWidth().height(54.dp).padding(bottom = 0.dp), shape = RoundedCornerShape(28.dp)) {
                     Text("إضافة اشتراك", fontSize = 17.sp)
                 }
                 Spacer(Modifier.height(12.dp))
             }
+            view == "addprice" -> {
+                var price by remember { mutableStateOf("") }
+                var mm by remember { mutableStateOf(currentMonth().substring(5, 7).toInt()) }
+                var yy by remember { mutableStateOf(currentMonth().substring(0, 4).toInt()) }
+                var tid by remember { mutableStateOf(curId.ifEmpty { b.types.firstOrNull()?.id ?: "" }) }
+                var err by remember { mutableStateOf("") }
+                PageTop("إضافة تسعيرة", { view = if (curId.isEmpty()) "list" else "detail" })
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("سعر الأمبير", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(price, { price = it.filter { c -> c.isDigit() }.take(9) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                        placeholder = { Text("سعر الأمبير") }, singleLine = true, leadingIcon = { Text("＄") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    Text("شهر التسعيرة", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        var m1 by remember { mutableStateOf(false) }; var m2 by remember { mutableStateOf(false) }
+                        Box(Modifier.weight(1f)) {
+                            OutlinedButton({ m1 = true }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) { Text("الشهر: $mm") }
+                            DropdownMenu(m1, { m1 = false }) { (1..12).forEach { x -> DropdownMenuItem(text = { Text("$x") }, onClick = { mm = x; m1 = false }) } }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            OutlinedButton({ m2 = true }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) { Text("السنة: $yy") }
+                            DropdownMenu(m2, { m2 = false }) {
+                                val y0 = currentMonth().substring(0, 4).toInt()
+                                (y0 - 2..y0 + 1).forEach { x -> DropdownMenuItem(text = { Text("$x") }, onClick = { yy = x; m2 = false }) }
+                            }
+                        }
+                    }
+                    Text("الاشتراك", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    var m3 by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedButton({ m3 = true }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) {
+                            Text(b.types.firstOrNull { it.id == tid }?.name ?: "الاشتراكات"); Spacer(Modifier.weight(1f)); Text("▾")
+                        }
+                        DropdownMenu(m3, { m3 = false }) { b.types.forEach { t -> DropdownMenuItem(text = { Text(t.name) }, onClick = { tid = t.id; m3 = false }) } }
+                    }
+                    if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
+                }
+                Button({
+                    val pr = price.toLongOrNull()
+                    if (pr == null || pr <= 0) { err = "اكتب سعر الأمبير"; return@Button }
+                    if (tid.isEmpty()) { err = "اختر الاشتراك"; return@Button }
+                    val key = String.format(java.util.Locale.US, "%04d-%02d", yy, mm)
+                    val old = b.prices.firstOrNull { it.typeId == tid && it.month == key }
+                    scope.launch {
+                        val now = System.currentTimeMillis()
+                        dao.put(old?.copy(price = pr, updatedAt = now, dirty = true, attempts = 0)
+                            ?: AmpPriceE(UUID.randomUUID().toString(), tid, key, pr, now, null, true))
+                    }
+                    ActLog.add(ctx, "إضافة تسعيرة ${money(pr)} لشهر $key")
+                    curId = tid; view = "detail"
+                }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("إضافة", fontSize = 17.sp) }
+                Spacer(Modifier.height(12.dp))
+            }
             cur == null -> view = "list"
             view == "detail" && mode == "prices" -> {
-                TopBar(cur.name, { view = "list" })
-                var price by remember(cur.id) { mutableStateOf(if (cur.ampPrice == 0L) "" else cur.ampPrice.toString()) }
+                PageTop(cur.name, { view = "list" })
+                val rows = b.prices.filter { it.typeId == cur.id }
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                    if (cur.ampPrice > 0) item { ActionCard("＄", "السعر الأساسي", money(cur.ampPrice)) { view = "editbase" } }
+                    items(rows, key = { it.id }) { r ->
+                        ActionCard("＄", r.month.substring(5, 7).toInt().toString() + "/" + r.month.substring(0, 4), money(r.price)) { priceId = r.id; view = "editprice" }
+                    }
+                }
+                Button({ view = "addprice" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("إضافة تسعيرة", fontSize = 17.sp) }
+                Spacer(Modifier.height(12.dp))
+            }
+            view == "editbase" -> {
+                PageTop("السعر الأساسي", { view = "detail" })
+                var price by remember(cur.id) { mutableStateOf(cur.ampPrice.toString()) }
                 OutlinedTextField(price, { price = it.filter { c -> c.isDigit() }.take(9) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                    label = { Text("سعر الأمبير الواحد (د.ع)") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    label = { Text("سعر الأمبير الواحد (د.ع)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                Text("يُستخدم للأشهر التي لا توجد لها تسعيرة محددة.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
                 Spacer(Modifier.weight(1f))
                 Button({
                     scope.launch { dao.put(cur.copy(ampPrice = price.toLongOrNull() ?: 0L, updatedAt = System.currentTimeMillis(), dirty = true, attempts = 0)) }
-                    view = "list"
+                    view = "detail"
                 }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("حفظ التغييرات", fontSize = 17.sp) }
                 Spacer(Modifier.height(12.dp))
             }
+            view == "editprice" -> {
+                val r = b.prices.firstOrNull { it.id == priceId }
+                if (r == null) { view = "detail" } else {
+                    PageTop(r.month.substring(5, 7).toInt().toString() + "/" + r.month.substring(0, 4), { view = "detail" })
+                    var price by remember(r.id) { mutableStateOf(r.price.toString()) }
+                    OutlinedTextField(price, { price = it.filter { c -> c.isDigit() }.take(9) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                        label = { Text("سعر الأمبير الواحد (د.ع)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    Spacer(Modifier.weight(1f))
+                    Button({
+                        val pr = price.toLongOrNull() ?: 0L
+                        if (pr > 0) scope.launch { dao.put(r.copy(price = pr, updatedAt = System.currentTimeMillis(), dirty = true, attempts = 0)) }
+                        view = "detail"
+                    }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("حفظ التغييرات", fontSize = 17.sp) }
+                    TextButton({ guard(ctx, "حذف تسعيرة") { scope.launch { dao.deleteAmp(r.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف تسعيرة ${r.month}") }; view = "detail" },
+                        Modifier.fillMaxWidth()) { Text("حذف التسعيرة", color = MaterialTheme.colorScheme.error) }
+                }
+            }
             view == "detail" -> {
-                TopBar(cur.name, { view = "list" })
+                PageTop(cur.name, { view = "list" })
                 var name by remember(cur.id) { mutableStateOf(cur.name) }
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                     label = { Text("اسم الاشتراك") }, singleLine = true)
@@ -114,11 +203,11 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                 }, Modifier.fillMaxWidth()) { Text("حذف الاشتراك", color = MaterialTheme.colorScheme.error) }
             }
             view == "members" -> {
-                TopBar(cur.name, { view = "detail" })
+                PageTop(cur.name, { view = "detail" })
                 val ms = membersOf(cur)
                 if (ms.isEmpty()) Text("لا يوجد مشتركون في هذا الاشتراك", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                    items(ms, key = { it.id }) { s -> PlanCard("👤", s.name, "${s.amps} أمبير") { editSub = s } }
+                    items(ms, key = { it.id }) { s -> ActionCard("👤", s.name, "${s.amps} أمبير") { editSub = s } }
                 }
             }
             view == "move" -> {
@@ -126,7 +215,7 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                 var picked by remember { mutableStateOf(setOf<String>()) }
                 var target by remember { mutableStateOf<SubTypeE?>(null) }
                 var menu by remember { mutableStateOf(false) }
-                TopBar("نقل المشتركين", { view = "detail" })
+                PageTop("نقل المشتركين", { view = "detail" })
                 Text(cur.name, Modifier.padding(start = 12.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp),
                     placeholder = { Text("ابحث بالاسم أو رقم الجوزة...") }, leadingIcon = { Text("🔍") })
