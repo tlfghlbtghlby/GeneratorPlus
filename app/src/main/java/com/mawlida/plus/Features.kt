@@ -1,6 +1,7 @@
 package com.mawlida.plus
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -138,8 +139,8 @@ fun OwnerShell(
         onDispose { try { cm.unregisterNetworkCallback(cb) } catch (e: Exception) { } }
     }
 
-    val all = listOf(0 to ("🏠" to "الرئيسية"), 1 to ("👥" to "المشتركون"), 2 to ("🧾" to "المستحقات"),
-        3 to ("💰" to "المالية"), 4 to ("⚙️" to "المزيد"))
+    val all = listOf(1 to ("👥" to "قائمة المشتركين"), 0 to ("📊" to "الإحصائيات"),
+        3 to ("🛠" to "الموارد"), 4 to ("⚙️" to "الإعدادات"))
     val shown = if (limited) all.filter { it.first != 3 } else all
     val items = shown.map { it.second }
     val curTab = shown.getOrNull(tab)?.first ?: 0
@@ -155,9 +156,10 @@ fun OwnerShell(
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (curTab) {
-                0 -> DashboardTab(s, book, month, { month = it }, limited, alerts)
+                0 -> StatsTab(s, book, month, { month = it }, limited, alerts) {
+                    DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited)
+                }
                 1 -> SubscribersTab(book, dao, scope, readOnly = limited)
-                2 -> DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited)
                 3 -> FinanceTab(book, month, { month = it }, dao, scope)
                 else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout, limited = limited, syncSlot = {
                     SyncCard(sync)
@@ -205,67 +207,6 @@ fun Screen2(title: String, content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-// ---------- dashboard ----------
-
-@Composable
-fun DashboardTab(s: Screen.Home, b: Book, month: String, onMonth: (String) -> Unit, limited: Boolean = false, alerts: List<String> = emptyList()) {
-    val name = s.profile?.generatorName?.ifBlank { "مولدتي" } ?: "مولدتي"
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Text(name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
-            if (s.license.plan == "trial")
-                Text("التجربة المجانية: المتبقي ${s.license.daysLeft()} يوماً", fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        items(alerts) { a ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                Text(a, Modifier.padding(14.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onErrorContainer)
-            }
-        }
-        item { MonthBar(month, onMonth) }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("المشتركون", b.active.size.toString(), Modifier.weight(1f))
-                StatCard("مجموع الأمبيرات", b.totalAmps.toString(), Modifier.weight(1f))
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("المستحق", money(b.totalDue), Modifier.weight(1f))
-                StatCard("المدفوع", money(b.totalPaid), Modifier.weight(1f), accent = true)
-            }
-        }
-        item { StatCard("المتبقي", money(b.totalLeft), Modifier.fillMaxWidth(), accent = true) }
-        if (!limited) item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("المصروفات", money(b.totalExpenses), Modifier.weight(1f))
-                StatCard("الصافي", money(b.net), Modifier.weight(1f), accent = true)
-            }
-        }
-        if (!limited) item { StatCard("رصيد المحفظة", money(b.walletBalance), Modifier.fillMaxWidth()) }
-        if (!limited) item { ReportsButton(b) }
-        item {
-            val ratio = if (b.totalDue > 0) (b.totalPaid.toFloat() / b.totalDue).coerceIn(0f, 1f) else 0f
-            Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("نسبة التحصيل ${(ratio * 100).toInt()}%", fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    Box(Modifier.fillMaxWidth().height(10.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(5.dp))) {
-                        Box(Modifier.fillMaxWidth(ratio).height(10.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)))
-                    }
-                }
-            }
-        }
-        if (b.types.all { it.ampPrice == 0L })
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Text("ابدأ بتحديد سعر الأمبير لكل نوع اشتراك من تبويب المشتركون ← أنواع الاشتراك، ليحسب التطبيق المستحقات.",
-                        Modifier.padding(16.dp), fontSize = 14.sp)
-                }
-            }
-    }
-}
-
 // ---------- subscribers ----------
 
 @Composable
@@ -277,37 +218,40 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
     var showTypes by remember { mutableStateOf(false) }
     val list = b.subs.filter { q.isBlank() || it.name.contains(q, true) || it.phone.contains(q) || it.serial.toString() == q.trim() }
 
-    Screen2("المشتركون (${b.subs.size})") {
-        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
-            label = { Text("بحث بالاسم أو الرقم أو الهاتف") })
-        Spacer(Modifier.height(8.dp))
-        if (!readOnly) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ adding = true }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("+ إضافة مشترك") }
-            OutlinedButton({ showTypes = true }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("أنواع الاشتراك") }
-        }
-        Spacer(Modifier.height(8.dp))
-        if (list.isEmpty()) Text("لا يوجد مشتركون بعد", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(list, key = { it.id }) { s ->
-                Card(Modifier.fillMaxWidth().clickable(enabled = !readOnly) { editing = s }, shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center) {
-                            Text(s.serial.toString(), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(s.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text("${s.amps} أمبير • ${b.typeName(s)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (s.token.isNotEmpty()) TextButton({
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp),
+            placeholder = { Text("ابحث عن مشترك...") }, leadingIcon = { Text("🔍") })
+        Spacer(Modifier.height(12.dp))
+        val line = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+        Column(Modifier.weight(1f).fillMaxWidth().border(1.dp, line)) {
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical = 12.dp)) {
+                Text("ر.ج", Modifier.weight(0.13f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Bold)
+                Text("اسم المشترك", Modifier.weight(0.47f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Bold)
+                Text("أمبير", Modifier.weight(0.18f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Bold)
+                Text("رابط", Modifier.weight(0.22f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Bold)
+            }
+            if (list.isEmpty()) Text("لا يوجد مشتركون بعد", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(list, key = { it.id }) { s ->
+                    Row(Modifier.fillMaxWidth().border(0.5.dp, line).clickable(enabled = !readOnly) { editing = s }.padding(vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(s.serial.toString(), Modifier.weight(0.13f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(s.name, Modifier.weight(0.47f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(s.amps.toString(), Modifier.weight(0.18f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        if (s.token.isNotEmpty()) Text("مشاركة", Modifier.weight(0.22f).clickable {
                             shareText(ctxA, "رابط كشف حسابك ودفعاتك: " + STATEMENT_URL + s.token)
-                        }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("رابط", fontSize = 13.sp) }
-                        Text(money(b.due(s)), fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
+                        }, textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.primary,
+                            fontSize = 13.sp, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                        else Text("—", Modifier.weight(0.22f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                 }
             }
+        }
+        if (!readOnly) {
+            Spacer(Modifier.height(10.dp))
+            Button({ adding = true }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("إضافة مشترك", fontSize = 17.sp) }
+            TextButton({ showTypes = true }, Modifier.align(Alignment.CenterHorizontally)) { Text("أنواع الاشتراك وأسعار الأمبير") }
         }
     }
 

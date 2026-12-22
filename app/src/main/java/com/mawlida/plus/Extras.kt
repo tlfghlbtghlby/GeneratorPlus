@@ -237,33 +237,94 @@ fun pairedPrinters(): List<BluetoothDevice> = try {
     BluetoothAdapter.getDefaultAdapter()?.bondedDevices?.toList() ?: emptyList()
 } catch (e: Exception) { emptyList() }
 
+/** The app draws the receipt itself (Arabic text and the QR code) as a picture; the printer only prints that picture. */
+fun renderReceipt(ctx: Context, text: String, qr: String?, widthDots: Int): android.graphics.Bitmap {
+    val pad = 12
+    val textW = widthDots - pad * 2
+    val base = if (widthDots >= 560) 28f else 24f
+    val normal = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textSize = base }
+    val big = android.text.TextPaint(normal).apply { textSize = base * 1.35f; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+    val parts = ArrayList<Pair<android.text.StaticLayout?, Int>>() // layout or divider(null)
+    val lines = text.split("\n")
+    var h = pad
+    lines.forEachIndexed { i, l ->
+        if (l.startsWith("---")) { parts.add(null to 10); h += 10 }
+        else if (l.isNotBlank()) {
+            val paint = if (i == 0) big else normal
+            val al = if (i == 0) android.text.Layout.Alignment.ALIGN_CENTER else android.text.Layout.Alignment.ALIGN_OPPOSITE
+            val sl = android.text.StaticLayout.Builder.obtain(l, 0, l.length, paint, textW)
+                .setAlignment(al).setTextDirection(android.text.TextDirectionHeuristics.RTL).build()
+            parts.add(sl to sl.height + 6); h += sl.height + 6
+        }
+    }
+    var qrBmp: android.graphics.Bitmap? = null
+    if (!qr.isNullOrEmpty()) {
+        val side = minOf(widthDots - 2 * pad, 280)
+        val m = com.google.zxing.qrcode.QRCodeWriter().encode(qr, com.google.zxing.BarcodeFormat.QR_CODE, side, side,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 1, com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M))
+        qrBmp = android.graphics.Bitmap.createBitmap(m.width, m.height, android.graphics.Bitmap.Config.ARGB_8888).also { bm ->
+            for (x in 0 until m.width) for (y in 0 until m.height) bm.setPixel(x, y, if (m[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+        }
+        h += qrBmp.height + 16
+    }
+    h += pad + 40
+    val bmp = android.graphics.Bitmap.createBitmap(widthDots, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp); c.drawColor(android.graphics.Color.WHITE)
+    var y = pad.toFloat()
+    for ((sl, step) in parts) {
+        if (sl == null) {
+            val ln = android.graphics.Paint().apply { color = android.graphics.Color.BLACK; strokeWidth = 2f }
+            c.drawLine(pad.toFloat(), y + 5, (widthDots - pad).toFloat(), y + 5, ln)
+        } else { c.save(); c.translate(pad.toFloat(), y); sl.draw(c); c.restore() }
+        y += step
+    }
+    qrBmp?.let { c.drawBitmap(it, (widthDots - it.width) / 2f, y + 8, null) }
+    return bmp
+}
+
+/** Converts a picture to ESC/POS raster bands (1 bit per dot). */
+fun rasterBytes(bmp: android.graphics.Bitmap): ByteArray {
+    val w = bmp.width; val wb = (w + 7) / 8
+    val out = java.io.ByteArrayOutputStream()
+    val px = IntArray(w)
+    var y = 0
+    while (y < bmp.height) {
+        val band = minOf(64, bmp.height - y)
+        out.write(byteArrayOf(0x1D, 0x76, 0x30, 0, (wb and 0xFF).toByte(), (wb shr 8).toByte(), (band and 0xFF).toByte(), (band shr 8).toByte()))
+        for (r in 0 until band) {
+            bmp.getPixels(px, 0, w, 0, y + r, w, 1)
+            for (bx in 0 until wb) {
+                var v = 0
+                for (bit in 0 until 8) {
+                    val x = bx * 8 + bit
+                    val dark = x < w && android.graphics.Color.red(px[x]) < 140
+                    if (dark) v = v or (0x80 shr bit)
+                }
+                out.write(v)
+            }
+        }
+        y += band
+    }
+    return out.toByteArray()
+}
+
 @SuppressLint("MissingPermission")
 suspend fun printText(ctx: Context, text: String, qr: String? = null): String = withContext(Dispatchers.IO) {
     val addr = LocalPrefs.printer(ctx)
     if (addr.isEmpty()) return@withContext "اختر الطابعة أولاً من إعدادات الطابعة"
     try {
+        val bmp = renderReceipt(ctx, text, qr, if (LocalPrefs.paper(ctx) == "80") 576 else 384)
         val dev = BluetoothAdapter.getDefaultAdapter()?.getRemoteDevice(addr) ?: return@withContext "البلوتوث غير متاح"
         val sock = dev.createRfcommSocketToServiceRecord(UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
         sock.connect()
         sock.outputStream.use { o ->
             o.write(byteArrayOf(0x1B, 0x40))
-            o.write(byteArrayOf(0x1B, 0x74, 22)) // Arabic code page (CP864 on most printers)
-            o.write(text.toByteArray(charset("Cp864")))
-            if (!qr.isNullOrEmpty()) {
-                val d = qr.toByteArray(Charsets.US_ASCII)
-                val n = d.size + 3
-                o.write(byteArrayOf(0x1B, 0x61, 1))
-                o.write(byteArrayOf(0x1D, 0x28, 0x6B, 4, 0, 0x31, 0x41, 0x32, 0))
-                o.write(byteArrayOf(0x1D, 0x28, 0x6B, 3, 0, 0x31, 0x43, 6))
-                o.write(byteArrayOf(0x1D, 0x28, 0x6B, 3, 0, 0x31, 0x45, 0x31))
-                o.write(byteArrayOf(0x1D, 0x28, 0x6B, (n and 0xFF).toByte(), ((n shr 8) and 0xFF).toByte(), 0x31, 0x50, 0x30))
-                o.write(d)
-                o.write(byteArrayOf(0x1D, 0x28, 0x6B, 3, 0, 0x31, 0x51, 0x30))
-                o.write(byteArrayOf(0x1B, 0x61, 0))
-            }
-            o.write("\n\n\n".toByteArray())
+            o.write(byteArrayOf(0x1B, 0x61, 1))
+            o.write(rasterBytes(bmp))
+            o.write(byteArrayOf(0x1B, 0x64, 3))
             o.flush()
         }
+        Thread.sleep(500)
         sock.close()
         "تمت الطباعة"
     } catch (e: Exception) { "تعذرت الطباعة، تأكد من تشغيل الطابعة وإقرانها" }
