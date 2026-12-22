@@ -586,6 +586,26 @@ fun WalletSection(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
         Button({ dialog = "deposit" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("+ إيداع") }
         OutlinedButton({ dialog = "withdraw" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("سحب") }
     }
+    if (b.walletBalance > 0) {
+        var confirmZero by remember { mutableStateOf(false) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton({ confirmZero = true }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("تصفير المحفظة") }
+        if (confirmZero) AlertDialog(onDismissRequest = { confirmZero = false }, title = { Text("تصفير المحفظة") },
+            text = { Text("سيُسحب كامل الرصيد (${money(b.walletBalance)}) وتصير المحفظة صفراً. الحركات السابقة تبقى في السجل.") },
+            confirmButton = { TextButton({
+                confirmZero = false
+                val amt = b.walletBalance
+                guard(ctxR, "تصفير المحفظة") {
+                    scope.launch {
+                        val now = System.currentTimeMillis()
+                        dao.put(WalletE(java.util.UUID.randomUUID().toString(), "withdraw", amt,
+                            "تصفير المحفظة " + java.text.SimpleDateFormat("yyyy/MM/dd", Locale.US).format(now), now, now, null, true))
+                    }
+                    ActLog.add(ctxR, "تصفير المحفظة " + money(amt))
+                }
+            }) { Text("تصفير") } },
+            dismissButton = { TextButton({ confirmZero = false }) { Text("إلغاء") } })
+    }
     Spacer(Modifier.height(8.dp))
     if (b.wallet.isEmpty()) Text("لا توجد حركات بعد", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
