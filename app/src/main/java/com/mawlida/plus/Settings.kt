@@ -48,6 +48,30 @@ fun SettingsTab(
     var dlg by remember { mutableStateOf("") }
     var wallet by remember { mutableStateOf(false) }
     var plans by remember { mutableStateOf("") }
+    var page by remember { mutableStateOf("") }
+    var genSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(s.profile?.generatorName) {
+        if (LocalPrefs.gen(ctx).isBlank() && !s.profile?.generatorName.isNullOrBlank()) LocalPrefs.setGen(ctx, s.profile!!.generatorName)
+    }
+    when (page) {
+        "printer" -> { PrinterPage({ page = "" }, { page = "design" }, scope); return }
+        "design" -> { ReceiptDesignPage { page = "printer" }; return }
+        "other" -> { OtherSettingsPage { page = "" }; return }
+        "log" -> { LogPage { page = "" }; return }
+        "license" -> { LicensePage(s, { page = "" }, onRefresh); return }
+    }
+    var page by remember { mutableStateOf("") }
+    var genSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(s.profile?.generatorName) {
+        if (LocalPrefs.gen(ctx).isBlank() && !s.profile?.generatorName.isNullOrBlank()) LocalPrefs.setGen(ctx, s.profile!!.generatorName)
+    }
+    when (page) {
+        "printer" -> { PrinterPage({ page = "" }, { page = "design" }, scope); return }
+        "design" -> { ReceiptDesignPage { page = "printer" }; return }
+        "other" -> { OtherSettingsPage { page = "" }; return }
+        "log" -> { LogPage { page = "" }; return }
+        "license" -> { LicensePage(s, { page = "" }, onRefresh); return }
+    }
     if (plans.isNotEmpty()) { PlansPage(plans, book, dao, scope) { plans = "" }; return }
     if (wallet) {
         BackHandler { wallet = false }
@@ -60,7 +84,6 @@ fun SettingsTab(
     var notes by remember { mutableStateOf<List<Note>>(emptyList()) }
     LaunchedEffect(Unit) { try { notes = api.notes() } catch (e: Exception) { } }
     val unread = notes.count { !it.read }
-    var guardOn by remember { mutableStateOf(LocalPrefs.guardOn(ctx)) }
     val p = s.profile
     val plan = if (limited) "محاسب" else if (s.license.plan == "trial") "تجربة" else "فعّال"
 
@@ -103,13 +126,9 @@ fun SettingsTab(
                 SRow("🗑", "سلة المحذوفات", last = true) { dlg = "bin" }
             }
             SGroup("تخصيص") {
-                SRow("🖨", "إعدادات الطابعة والوصل") { dlg = "printer" }
-                SRow("💬", "رسالة تذكير واتساب") { dlg = "tpl" }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("🔒", fontSize = 20.sp); Spacer(Modifier.width(14.dp))
-                    Text("طلب البصمة أو قفل الشاشة قبل الحذف", Modifier.weight(1f), fontSize = 15.sp)
-                    Switch(guardOn, { guardOn = it; LocalPrefs.setGuard(ctx, it) })
-                }
+                SRow("🏭", "اسم المولدة") { genSheet = true }
+                SRow("🖨", "إعدادات الطابعة") { page = "printer" }
+                SRow("⚙️", "اعدادات اخرى", last = true) { page = "other" }
             }
         } else {
             Spacer(Modifier.height(12.dp))
@@ -127,14 +146,14 @@ fun SettingsTab(
             if (!limited) {
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                 SRow("💾", "إنشاء نسخة احتياطية واستعادة") { dlg = "backup" }
-                SRow("📜", "سجل الحركات", last = true) { dlg = "log" }
+                SRow("📜", "سجل الحركات", last = true) { page = "log" }
             }
         }
 
         SGroup("أخرى") {
             SRow("🔔", "الإشعارات", if (unread > 0) "$unread جديد" else "") { dlg = "notes" }
             SRow("🌙", "المظهر", when (mode) { ThemeMode.SYSTEM -> "ثيم الجهاز"; ThemeMode.LIGHT -> "فاتح"; else -> "داكن" }) { dlg = "theme" }
-            SRow("🔑", "تفاصيل اشتراك النظام", "${s.license.daysLeft()} يوماً") { dlg = "license" }
+            SRow("🔑", "تفاصيل اشتراك النظام", "${s.license.daysLeft()} يوماً") { page = "license" }
             SRow("📞", "الدعم الفني") { dlg = "support" }
             SRow("🔐", "تغيير كلمة المرور") { dlg = "pass" }
             SRow("ℹ️", "حول التطبيق", last = true) { dlg = "about" }
@@ -147,6 +166,7 @@ fun SettingsTab(
         Spacer(Modifier.height(24.dp))
     }
 
+    if (genSheet) GeneratorNameSheet { genSheet = false }
     when (dlg) {
         "bin" -> RecycleDialog(book, dao, scope) { dlg = "" }
         "notes" -> NotesDialog(api, notes, scope, onUpdate = { notes = it }) { dlg = "" }
@@ -188,6 +208,6 @@ fun SettingsTab(
                 },
                 dismissButton = { TextButton({ dlg = "" }) { Text("إلغاء") } })
         }
-        "acc", "log", "tpl", "printer", "backup", "about" -> ToolDialogs(dlg, { dlg = it }, book, api, dao, scope)
+        "acc", "backup", "about" -> ToolDialogs(dlg, { dlg = it }, book, api, dao, scope)
     }
 }
