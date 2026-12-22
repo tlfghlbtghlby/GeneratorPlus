@@ -210,7 +210,6 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
     var q by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<SubscriberE?>(null) }
     var adding by remember { mutableStateOf(false) }
-    var showTypes by remember { mutableStateOf(false) }
     val list = b.subs.filter { q.isBlank() || it.name.contains(q, true) || it.phone.contains(q) || it.serial.toString() == q.trim() }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -246,7 +245,6 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
         if (!readOnly) {
             Spacer(Modifier.height(10.dp))
             Button({ adding = true }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("إضافة مشترك", fontSize = 17.sp) }
-            TextButton({ showTypes = true }, Modifier.align(Alignment.CenterHorizontally)) { Text("أنواع الاشتراك وأسعار الأمبير") }
         }
     }
 
@@ -266,7 +264,6 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
             editing = null
         }
     }
-    if (showTypes) TypesDialog(b.types, dao, scope) { showTypes = false }
 }
 
 @Composable
@@ -328,37 +325,6 @@ fun SubscriberDialog(
     )
 }
 
-@Composable
-fun TypesDialog(types: List<SubTypeE>, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, onClose: () -> Unit) {
-    var newName by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("أنواع الاشتراك وسعر الأمبير") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("سعر الأمبير الواحد لكل شهر", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                types.forEach { t ->
-                    var price by remember(t.id) { mutableStateOf(if (t.ampPrice == 0L) "" else t.ampPrice.toString()) }
-                    OutlinedTextField(price, {
-                        price = it.filter { c -> c.isDigit() }.take(9)
-                        scope.launch { dao.put(t.copy(ampPrice = price.toLongOrNull() ?: 0L, updatedAt = System.currentTimeMillis(), dirty = true, attempts = 0)) }
-                    }, label = { Text(t.name) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(newName, { newName = it }, label = { Text("نوع جديد") }, singleLine = true, modifier = Modifier.weight(1f))
-                    TextButton({
-                        if (newName.isNotBlank()) {
-                            val n = newName.trim(); newName = ""
-                            scope.launch { dao.put(SubTypeE(newId(), n, 0, System.currentTimeMillis(), null, true)) }
-                        }
-                    }) { Text("إضافة") }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClose) { Text("تم") } }
-    )
-}
 
 // ---------- dues and payments ----------
 

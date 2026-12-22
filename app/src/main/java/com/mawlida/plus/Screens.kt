@@ -134,7 +134,7 @@ fun StatsTab(
         if (b.types.all { it.ampPrice == 0L })
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Text("ابدأ بتحديد سعر الأمبير لكل نوع اشتراك من قائمة المشتركين ← أنواع الاشتراك، ليحسب التطبيق المستحقات.",
+                    Text("ابدأ بتحديد سعر الأمبير لكل نوع اشتراك من الإعدادات ← تسعيرة الأمبير، ليحسب التطبيق المستحقات.",
                         Modifier.padding(16.dp), fontSize = 14.sp)
                 }
             }

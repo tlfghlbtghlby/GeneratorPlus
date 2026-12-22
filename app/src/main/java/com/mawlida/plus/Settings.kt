@@ -47,6 +47,8 @@ fun SettingsTab(
     val ctx = LocalContext.current
     var dlg by remember { mutableStateOf("") }
     var wallet by remember { mutableStateOf(false) }
+    var plans by remember { mutableStateOf("") }
+    if (plans.isNotEmpty()) { PlansPage(plans, book, dao, scope) { plans = "" }; return }
     if (wallet) {
         BackHandler { wallet = false }
         Column(Modifier.fillMaxSize()) {
@@ -94,8 +96,8 @@ fun SettingsTab(
 
         if (!limited) {
             SGroup("عام") {
-                SRow("🧩", "الاشتراكات وأنواعها") { dlg = "types" }
-                SRow("＄", "تسعيرة الأمبير") { dlg = "types" }
+                SRow("🧩", "الاشتراكات") { plans = "types" }
+                SRow("＄", "تسعيرة الأمبير") { plans = "prices" }
                 SRow("💼", "المحاسبون") { dlg = "acc" }
                 SRow("👛", "المحفظة") { wallet = true }
                 SRow("🗑", "سلة المحذوفات", last = true) { dlg = "bin" }
@@ -146,7 +148,6 @@ fun SettingsTab(
     }
 
     when (dlg) {
-        "types" -> TypesDialog(book.types, dao, scope) { dlg = "" }
         "bin" -> RecycleDialog(book, dao, scope) { dlg = "" }
         "notes" -> NotesDialog(api, notes, scope, onUpdate = { notes = it }) { dlg = "" }
         "pass" -> ChangePasswordDialog(api) { dlg = "" }
