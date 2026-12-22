@@ -117,8 +117,8 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
 
         for (a in dao.dirtyAmp(MAX_TRIES)) try {
             if (!a.pushed) api.insertRow("amp_prices", JSONObject().put("id", a.id).put("owner_id", owner)
-                .put("sub_type_id", a.typeId).put("month", a.month + "-01").put("price", a.price))
-            api.patchRow("amp_prices", a.id, JSONObject().put("price", a.price).put("month", a.month + "-01")
+                .put("sub_type_id", a.typeId).put("month", fullDate(a.month)).put("price", a.price))
+            api.patchRow("amp_prices", a.id, JSONObject().put("price", a.price).put("month", fullDate(a.month))
                 .put("deleted_at", isoOrNull(a.deletedAt)))
             dao.ampPushed(a.id); dao.ampClean(a.id, a.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.ampFail(a.id) }
@@ -194,7 +194,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         pullTable("amp_prices") { o ->
             val id = o.getString("id")
             if (dao.getAmp(id)?.dirty == true) return@pullTable
-            dao.put(AmpPriceE(id, o.getString("sub_type_id"), o.getString("month").take(7), o.optDouble("price", 0.0).toLong(),
+            dao.put(AmpPriceE(id, o.getString("sub_type_id"), o.getString("month").take(10), o.optDouble("price", 0.0).toLong(),
                 api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
         }
         pullTable("wallet_entries") { o ->
@@ -230,3 +230,5 @@ fun SyncCard(sync: SyncEngine) {
         }
     }
 }
+
+private fun fullDate(m: String) = if (m.length == 7) "$m-01" else m

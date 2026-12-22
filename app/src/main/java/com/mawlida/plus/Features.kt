@@ -68,28 +68,34 @@ class Book(
     private val price = types.associate { it.id to it.ampPrice }
     /** Price for a month = sum of all pricings added for that month (e.g. 6000 then another 5000); if none, the type's base price. */
     fun priceAt(typeId: String, m: String): Long =
-        prices.filter { it.typeId == typeId && it.month == m }.takeIf { it.isNotEmpty() }?.sumOf { it.price } ?: (price[typeId] ?: 0L)
+        prices.filter { it.typeId == typeId && it.month.startsWith(m) }.takeIf { it.isNotEmpty() }?.sumOf { it.price } ?: (price[typeId] ?: 0L)
     fun dueIn(s: SubscriberE, m: String) = s.amps.toLong() * priceAt(s.typeId, m)
     fun paidIn(s: SubscriberE, m: String) = pays.filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
-    /** Months (from the subscriber's first month to now) that are not fully paid. */
-    fun debts(s: SubscriberE): List<DebtRow> {
-        val out = ArrayList<DebtRow>()
-        var m = monthKeyOf(s.createdAt); val end = currentMonth()
-        var n = 0
-        while (m <= end && n < 120) {
-            val d = dueIn(s, m); val p = paidIn(s, m)
-            if (d > p) out.add(DebtRow(m, d, p, d - p))
-            m = shiftMonth(m, 1); n++
+    /** Every pricing added for the subscriber's type is its own charge (dated), never merged; payments settle the oldest first. */
+    fun charges(s: SubscriberE): List<DebtRow> {
+        val start = monthKeyOf(s.createdAt); val end = currentMonth()
+        val own = prices.filter { it.typeId == s.typeId && it.month.take(7) in start..end }
+        val list = ArrayList<Triple<String, Long, Int>>() // date, amount, order
+        own.forEach { list.add(Triple(if (it.month.length == 7) it.month + "-01" else it.month, s.amps.toLong() * it.price, 0)) }
+        val base = price[s.typeId] ?: 0L
+        if (base > 0) {
+            var m = start; var n = 0
+            while (m <= end && n < 120) {
+                if (own.none { it.month.startsWith(m) }) list.add(Triple("$m-01", s.amps.toLong() * base, 0))
+                m = shiftMonth(m, 1); n++
+            }
         }
-        return out
+        var rest = pays.filter { it.subscriberId == s.id }.sumOf { it.amount }
+        return list.sortedBy { it.first }.map { (d, amt, _) ->
+            val p = minOf(rest, amt); rest -= p
+            DebtRow(d, amt, p, amt - p)
+        }
     }
+    fun debts(s: SubscriberE): List<DebtRow> = charges(s).filter { it.left > 0 }
     fun debtTotal(s: SubscriberE) = debts(s).sumOf { it.left }
-    /** Money paid beyond what was due, over all months. */
-    fun balanceOf(s: SubscriberE): Long {
-        var due = 0L; var m = monthKeyOf(s.createdAt); val end = currentMonth(); var n = 0
-        while (m <= end && n < 120) { due += dueIn(s, m); m = shiftMonth(m, 1); n++ }
-        return (pays.filter { it.subscriberId == s.id }.sumOf { it.amount } - due).coerceAtLeast(0)
-    }
+    /** Money paid beyond everything that was due. */
+    fun balanceOf(s: SubscriberE): Long =
+        (pays.filter { it.subscriberId == s.id }.sumOf { it.amount } - charges(s).sumOf { it.due }).coerceAtLeast(0)
     val active = subs.filter { monthKeyOf(it.createdAt) <= month }
     fun typeName(s: SubscriberE) = types.firstOrNull { it.id == s.typeId }?.name ?: "—"
     fun due(s: SubscriberE) = dueIn(s, month)

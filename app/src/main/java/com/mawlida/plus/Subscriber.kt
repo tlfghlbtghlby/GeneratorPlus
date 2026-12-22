@@ -18,7 +18,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-private fun mmYYYY(m: String) = m.substring(5, 7).toInt().toString() + "/" + m.substring(0, 4)
+private fun mmYYYY(m: String) = if (m.length >= 10) m.substring(8, 10).toInt().toString() + "/" + m.substring(5, 7).toInt() + "/" + m.substring(0, 4)
+    else m.substring(5, 7).toInt().toString() + "/" + m.substring(0, 4)
 
 @Composable
 private fun InfoLine(k: String, v: String) {
@@ -88,7 +89,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                     }
                 }
             }
-            items(debts, key = { "d" + it.month }) { d ->
+            items(debts, key = { "d" + it.month + it.due }) { d ->
                 ActionCard("📅", mmYYYY(d.month), "المتبقي ${money(d.left)}" + if (d.paid > 0) " • مسدد ${money(d.paid)}" else "",
                     button = "تسديد", danger = true) { if (!readOnly) payFor = d }
             }
@@ -114,8 +115,8 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
         PaymentDialog(s, d.left, onClose = { payFor = null }) { amount, note ->
             scope.launch {
                 val now = System.currentTimeMillis()
-                dao.put(PaymentE(UUID.randomUUID().toString(), s.id, amount, d.month, note, now, now, null, true))
-                ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name} عن ${mmYYYY(d.month)}")
+                dao.put(PaymentE(UUID.randomUUID().toString(), s.id, amount, d.month.take(7), note, now, now, null, true))
+                ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name} عن تسعيرة ${mmYYYY(d.month)}")
             }
             payFor = null
         }

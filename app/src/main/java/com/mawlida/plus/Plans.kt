@@ -90,6 +90,7 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                 var price by remember { mutableStateOf("") }
                 var mm by remember { mutableStateOf(currentMonth().substring(5, 7).toInt()) }
                 var yy by remember { mutableStateOf(currentMonth().substring(0, 4).toInt()) }
+                var dd by remember { mutableStateOf(java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)) }
                 var tid by remember { mutableStateOf(curId.ifEmpty { b.types.firstOrNull()?.id ?: "" }) }
                 var err by remember { mutableStateOf("") }
                 PageTop("إضافة تسعيرة", { view = if (curId.isEmpty()) "list" else "detail" })
@@ -113,6 +114,11 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                             }
                         }
                     }
+                    var m4 by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedButton({ m4 = true }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) { Text("اليوم: $dd") }
+                        DropdownMenu(m4, { m4 = false }) { (1..31).forEach { x -> DropdownMenuItem(text = { Text("$x") }, onClick = { dd = x; m4 = false }) } }
+                    }
                     Text("الاشتراك", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     var m3 by remember { mutableStateOf(false) }
                     Box {
@@ -127,7 +133,7 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                     val pr = price.toLongOrNull()
                     if (pr == null || pr <= 0) { err = "اكتب سعر الأمبير"; return@Button }
                     if (tid.isEmpty()) { err = "اختر الاشتراك"; return@Button }
-                    val key = String.format(java.util.Locale.US, "%04d-%02d", yy, mm)
+                    val key = String.format(java.util.Locale.US, "%04d-%02d-%02d", yy, mm, minOf(dd, 28 + (if (mm in listOf(1,3,5,7,8,10,12)) 3 else if (mm == 2) 0 else 2)))
                     scope.launch {
                         val now = System.currentTimeMillis()
                         dao.put(AmpPriceE(UUID.randomUUID().toString(), tid, key, pr, now, null, true))
@@ -144,7 +150,7 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                     if (cur.ampPrice > 0) item { ActionCard("＄", "السعر الأساسي", money(cur.ampPrice)) { view = "editbase" } }
                     items(rows, key = { it.id }) { r ->
-                        ActionCard("＄", r.month.substring(5, 7).toInt().toString() + "/" + r.month.substring(0, 4), money(r.price)) { priceId = r.id; view = "editprice" }
+                        ActionCard("＄", (if (r.month.length >= 10) r.month.substring(8, 10).toInt().toString() + "/" else "") + r.month.substring(5, 7).toInt().toString() + "/" + r.month.substring(0, 4), money(r.price)) { priceId = r.id; view = "editprice" }
                     }
                 }
                 Button({ view = "addprice" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("إضافة تسعيرة", fontSize = 17.sp) }
@@ -166,7 +172,7 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
             view == "editprice" -> {
                 val r = b.prices.firstOrNull { it.id == priceId }
                 if (r == null) { view = "detail" } else {
-                    PageTop(r.month.substring(5, 7).toInt().toString() + "/" + r.month.substring(0, 4), { view = "detail" })
+                    PageTop((if (r.month.length >= 10) r.month.substring(8, 10).toInt().toString() + "/" else "") + r.month.substring(5, 7).toInt().toString() + "/" + r.month.substring(0, 4), { view = "detail" })
                     var price by remember(r.id) { mutableStateOf(r.price.toString()) }
                     OutlinedTextField(price, { price = it.filter { c -> c.isDigit() }.take(9) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                         label = { Text("سعر الأمبير الواحد (د.ع)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
