@@ -90,8 +90,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val api = Api(applicationContext)
         val themePrefs = ThemePrefs(applicationContext)
         ensureChannel(applicationContext)
-        val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
-        if (Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+        }
         setContent {
             var mode by remember { mutableStateOf(themePrefs.get()) }
             var crash by remember { mutableStateOf(crashPrefs.getString("trace", null)) }
