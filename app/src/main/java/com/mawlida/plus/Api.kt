@@ -50,6 +50,8 @@ object Me {
     var id = ""; var owner = ""; var accountant = false; var api: Api? = null
     /** What the owner allowed this accountant to do (empty set for owners, who can do everything). */
     var perms by androidx.compose.runtime.mutableStateOf(setOf<String>())
+    /** Boards the accountant may see; empty means all of them. */
+    var boardIds by androidx.compose.runtime.mutableStateOf(setOf<String>())
     fun can(k: String) = !accountant || k in perms
 }
 
@@ -220,10 +222,14 @@ class Api(ctx: Context) {
     }
     fun applyPerms(p: JSONObject) {
         Me.perms = ACC_PERMS.map { it.first }.filter { p.optBoolean(it, false) }.toSet()
+        Me.boardIds = p.optJSONArray("boards")?.let { arr -> (0 until arr.length()).map { arr.getString(it) }.toSet() } ?: emptySet()
         prefs.edit().putString("acc_perms", p.toString()).apply()
     }
     fun loadSavedPerms() {
         try { prefs.getString("acc_perms", null)?.let { applyPerms(JSONObject(it)) } } catch (e: Exception) { }
+    }
+    suspend fun deleteAccountant(id: String) {
+        call("POST", rest("rpc/delete_accountant"), JSONObject().put("p_acc", id).toString())
     }
     suspend fun setAccountantPerms(id: String, perms: JSONObject) {
         call("PATCH", rest("accountant_links?accountant_id=eq.$id"), JSONObject().put("perms", perms).toString(), prefer = "return=minimal")

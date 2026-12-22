@@ -369,6 +369,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
     var code by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
     var permFor by remember { mutableStateOf("") }
+    var askDel by remember { mutableStateOf("") }
     fun handIn(id: String) = book.walletRows(Me.owner).filter { it.acc == id }.sumOf { it.signed }
     fun load() = scope.launch {
         try {
@@ -378,6 +379,13 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
         } catch (e: Exception) { msg = "تعذر التحميل، تحقق من الاتصال" }
     }
     LaunchedEffect(Unit) { load() }
+    if (askDel.isNotEmpty()) AlertDialog(onDismissRequest = { askDel = "" }, title = { Text("حذف المحاسب") },
+        text = { Text("سيُحذف المحاسب ويفقد دخوله فوراً. تبقى دفعاته المسجلة كما هي. هل أنت متأكد؟") },
+        confirmButton = { TextButton({
+            val id = askDel; askDel = ""
+            scope.launch { try { api.deleteAccountant(id); permFor = ""; load() } catch (e: Exception) { msg = "تعذر الحذف" } }
+        }) { Text("حذف", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ askDel = "" }) { Text("إلغاء") } })
     AlertDialog(onDismissRequest = onClose, title = { Text("المحاسبون") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -432,6 +440,20 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                                     })
                                 }
                             }
+                            Text("البوردات التي يراها (بلا تحديد = كلها)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            val sel = pm.optJSONArray("boards")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } } ?: emptyList()
+                            book.boards.forEach { bd ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(bd.id in sel, { v ->
+                                        val ns = if (v) sel + bd.id else sel - bd.id
+                                        val np = JSONObject(pm.toString()).put("boards", JSONArray(ns))
+                                        o.put("perms", np); links = links.toList()
+                                        scope.launch { try { api.setAccountantPerms(id, np); msg = "" } catch (e: Exception) { msg = "تعذر حفظ الصلاحية"; load() } }
+                                    })
+                                    Text(bd.name, fontSize = 14.sp)
+                                }
+                            }
+                            OutlinedButton({ askDel = id }, Modifier.fillMaxWidth()) { Text("حذف المحاسب", color = MaterialTheme.colorScheme.error) }
                             Text("تسجيل التسديدات تُفرض من الخادم نفسه، والبقية تُخفى من واجهة المحاسب. لا يستطيع المحاسب الحذف ولا التعديل في أي حال.",
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

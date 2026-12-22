@@ -178,7 +178,8 @@ fun OwnerShell(
     val scope = rememberCoroutineScope()
 
     val types by dao.types().collectAsState(initial = emptyList())
-    val subs by dao.subscribers().collectAsState(initial = emptyList())
+    val allSubs by dao.subscribers().collectAsState(initial = emptyList())
+    val subs = if (Me.accountant && Me.boardIds.isNotEmpty()) allSubs.filter { it.boardId in Me.boardIds } else allSubs
     val pays by dao.payments().collectAsState(initial = emptyList())
     val res by dao.resources().collectAsState(initial = emptyList())
     val wallet by dao.wallet().collectAsState(initial = emptyList())
