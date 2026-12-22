@@ -621,7 +621,7 @@ fun WalletSection(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
                         Text((if (dep) "إيداع " else "سحب ") + money(w.amount), fontWeight = FontWeight.Bold,
                             color = if (dep) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                         Text(java.text.SimpleDateFormat("yyyy/MM/dd", Locale.US).format(w.createdAt) +
-                            if (w.note.isNotBlank()) " • ${w.note}" else "", fontSize = 12.sp,
+                            if (w.note.isNotBlank()) " • ${w.note.replace(Regex("⟦acc:[^⟧]*⟧"), "").trim()}" else "", fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton({ guard(ctxR, "حذف حركة محفظة") { scope.launch { dao.deleteWallet(w.id, System.currentTimeMillis()) }; ActLog.add(ctxR, "حذف حركة محفظة ${money(w.amount)}") } }) {

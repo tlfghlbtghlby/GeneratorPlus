@@ -202,6 +202,18 @@ class Api(ctx: Context) {
     suspend fun setAccountantActive(id: String, active: Boolean) {
         call("PATCH", rest("accountant_links?accountant_id=eq.$id"), JSONObject().put("active", active).toString(), prefer = "return=minimal")
     }
+    /** Total ever collected per accountant (created_by -> amount). */
+    suspend fun collectedByAccountant(): Map<String, Long> {
+        val m = HashMap<String, Long>(); var off = 0
+        while (true) {
+            val a = JSONArray(call("GET", rest("payments?select=created_by,amount&deleted_at=is.null&order=created_at.asc&limit=1000&offset=$off")))
+            for (i in 0 until a.length()) a.getJSONObject(i).let { o ->
+                val k = o.optString("created_by", ""); m[k] = (m[k] ?: 0L) + o.optDouble("amount", 0.0).toLong() }
+            if (a.length() < 1000) break
+            off += 1000
+        }
+        return m
+    }
     suspend fun monthPayments(month: String): JSONArray =
         JSONArray(call("GET", rest("payments?select=created_by,amount&deleted_at=is.null&month=eq.$month-01&limit=5000")))
 
