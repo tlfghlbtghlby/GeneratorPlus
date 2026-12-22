@@ -80,6 +80,13 @@ val Governorates = listOf(
 class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep the reason of any crash so it can be shown on the next start (helps fix problems quickly).
+        val crashPrefs = getSharedPreferences("gp_crash", MODE_PRIVATE)
+        val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try { crashPrefs.edit().putString("trace", android.util.Log.getStackTraceString(e).take(6000)).commit() } catch (x: Throwable) { }
+            oldHandler?.uncaughtException(t, e)
+        }
         val api = Api(applicationContext)
         val themePrefs = ThemePrefs(applicationContext)
         ensureChannel(applicationContext)
@@ -87,10 +94,25 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         if (Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             var mode by remember { mutableStateOf(themePrefs.get()) }
+            var crash by remember { mutableStateOf(crashPrefs.getString("trace", null)) }
             GeneratorTheme(mode) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        AppRoot(api, mode) { m -> themePrefs.set(m); mode = m }
+                        val c = crash
+                        if (c != null) {
+                            Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
+                                Text("توقف التطبيق في المرة السابقة", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Text("اضغط «مشاركة» وأرسل النص للمطوّر ليُصلح المشكلة، ثم «متابعة».", fontSize = 13.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Text(c.take(1500), fontSize = 11.sp)
+                                Spacer(Modifier.height(12.dp))
+                                Button({ shareText(this@MainActivity, c) }, Modifier.fillMaxWidth()) { Text("مشاركة") }
+                                OutlinedButton({ crashPrefs.edit().remove("trace").commit(); crash = null }, Modifier.fillMaxWidth()) { Text("متابعة") }
+                            }
+                        } else {
+                            AppRoot(api, mode) { m -> themePrefs.set(m); mode = m }
+                        }
                     }
                 }
             }
