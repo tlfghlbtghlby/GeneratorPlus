@@ -1,0 +1,192 @@
+package com.mawlida.plus
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+@Composable
+private fun SGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Text(title, Modifier.padding(start = 6.dp, top = 22.dp, bottom = 8.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) { Column(content = content) }
+}
+
+@Composable
+private fun SRow(icon: String, title: String, value: String = "", danger: Boolean = false, last: Boolean = false, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(icon, fontSize = 20.sp)
+        Spacer(Modifier.width(14.dp))
+        Text(title, Modifier.weight(1f), fontSize = 16.sp,
+            color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+        if (value.isNotEmpty()) Text(value, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        Text("‹", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (!last) HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+}
+
+@Composable
+fun SettingsTab(
+    api: Api, s: Screen.Home, mode: ThemeMode, onMode: (ThemeMode) -> Unit,
+    onRefresh: () -> Unit, onLogout: () -> Unit, limited: Boolean,
+    book: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, sync: SyncEngine
+) {
+    val ctx = LocalContext.current
+    var dlg by remember { mutableStateOf("") }
+    var wallet by remember { mutableStateOf(false) }
+    if (wallet) {
+        BackHandler { wallet = false }
+        Column(Modifier.fillMaxSize()) {
+            TextButton({ wallet = false }, Modifier.padding(start = 8.dp)) { Text("→ رجوع إلى الإعدادات") }
+            Box(Modifier.weight(1f)) { WalletPage(book, dao, scope) }
+        }
+        return
+    }
+    var notes by remember { mutableStateOf<List<Note>>(emptyList()) }
+    LaunchedEffect(Unit) { try { notes = api.notes() } catch (e: Exception) { } }
+    val unread = notes.count { !it.read }
+    var guardOn by remember { mutableStateOf(LocalPrefs.guardOn(ctx)) }
+    val p = s.profile
+    val plan = if (limited) "محاسب" else if (s.license.plan == "trial") "تجربة" else "فعّال"
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Text("الإعدادات", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        if (s.settings.notice.isNotEmpty()) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Text(s.settings.notice, Modifier.padding(16.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        // account card
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(56.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Text("👤", fontSize = 26.sp) }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(p?.ownerName?.ifBlank { "حسابي" } ?: "حسابي", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    val place = listOfNotNull(p?.governorate?.takeIf { it.isNotBlank() && it != "—" }, p?.area?.takeIf { it.isNotBlank() }).joinToString(" - ")
+                    Text(listOf(p?.generatorName?.takeIf { it.isNotBlank() && !limited }, place.ifBlank { null }).filterNotNull().joinToString(" · "),
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Text(plan, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+
+        if (!limited) {
+            SGroup("عام") {
+                SRow("🧩", "الاشتراكات وأنواعها") { dlg = "types" }
+                SRow("＄", "تسعيرة الأمبير") { dlg = "types" }
+                SRow("💼", "المحاسبون") { dlg = "acc" }
+                SRow("👛", "المحفظة") { wallet = true }
+                SRow("🗑", "سلة المحذوفات", last = true) { dlg = "bin" }
+            }
+            SGroup("تخصيص") {
+                SRow("🖨", "إعدادات الطابعة والوصل") { dlg = "printer" }
+                SRow("💬", "رسالة تذكير واتساب") { dlg = "tpl" }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("🔒", fontSize = 20.sp); Spacer(Modifier.width(14.dp))
+                    Text("طلب البصمة أو قفل الشاشة قبل الحذف", Modifier.weight(1f), fontSize = 15.sp)
+                    Switch(guardOn, { guardOn = it; LocalPrefs.setGuard(ctx, it) })
+                }
+            }
+        } else {
+            Spacer(Modifier.height(12.dp))
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("حساب محاسب", fontWeight = FontWeight.Bold)
+                    Text("تعمل على بيانات صاحب المولدة: عرض المشتركين وإضافة الدفعات.", fontSize = 13.sp)
+                }
+            }
+        }
+
+        SGroup("البيانات") {
+            Column(Modifier.padding(12.dp)) { SyncCard(sync) }
+            if (!limited) {
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                SRow("💾", "إنشاء نسخة احتياطية واستعادة") { dlg = "backup" }
+                SRow("📜", "سجل الحركات", last = true) { dlg = "log" }
+            }
+        }
+
+        SGroup("أخرى") {
+            SRow("🔔", "الإشعارات", if (unread > 0) "$unread جديد" else "") { dlg = "notes" }
+            SRow("🌙", "المظهر", when (mode) { ThemeMode.SYSTEM -> "ثيم الجهاز"; ThemeMode.LIGHT -> "فاتح"; else -> "داكن" }) { dlg = "theme" }
+            SRow("🔑", "تفاصيل اشتراك النظام", "${s.license.daysLeft()} يوماً") { dlg = "license" }
+            SRow("📞", "الدعم الفني") { dlg = "support" }
+            SRow("🔐", "تغيير كلمة المرور") { dlg = "pass" }
+            SRow("ℹ️", "حول التطبيق", last = true) { dlg = "about" }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        OutlinedButton(onRefresh, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp)) { Text("تحديث") }
+        TextButton(onLogout, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
+        TextButton({ dlg = "delete" }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    when (dlg) {
+        "types" -> TypesDialog(book.types, dao, scope) { dlg = "" }
+        "bin" -> RecycleDialog(book, dao, scope) { dlg = "" }
+        "notes" -> NotesDialog(api, notes, scope, onUpdate = { notes = it }) { dlg = "" }
+        "pass" -> ChangePasswordDialog(api) { dlg = "" }
+        "theme" -> AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("المظهر") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(ThemeMode.SYSTEM to "ثيم الجهاز", ThemeMode.LIGHT to "فاتح", ThemeMode.DARK to "داكن (أسود وذهبي)").forEach { (m, l) ->
+                        if (m == mode) Button({ onMode(m); dlg = "" }, Modifier.fillMaxWidth()) { Text(l) }
+                        else OutlinedButton({ onMode(m); dlg = "" }, Modifier.fillMaxWidth()) { Text(l) }
+                    }
+                }
+            }, confirmButton = { TextButton({ dlg = "" }) { Text("إغلاق") } })
+        "license" -> AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("اشتراك النظام") },
+            text = {
+                Text(if (s.license.plan == "trial") "فترة التجربة المجانية\nالمتبقي ${s.license.daysLeft()} يوماً"
+                else "اشتراكك فعّال\nالمتبقي ${s.license.daysLeft()} يوماً")
+            }, confirmButton = { TextButton({ dlg = "" }) { Text("حسناً") } })
+        "support" -> AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("للتواصل والدعم") },
+            text = { Column { ContactButtons(s.settings) } }, confirmButton = { TextButton({ dlg = "" }) { Text("إغلاق") } })
+        "delete" -> {
+            var err by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { dlg = "" },
+                title = { Text("حذف الحساب نهائياً") },
+                text = {
+                    Column {
+                        Text("سيتم حذف حسابك وجميع بياناتك (المشتركين والديون والدفعات والمصروفات) ولا يمكن التراجع عن ذلك.")
+                        if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                confirmButton = {
+                    TextButton({
+                        scope.launch {
+                            try { api.deleteMyAccount(); dlg = ""; onLogout() }
+                            catch (e: Exception) { err = "تعذّر حذف الحساب، حاول مرة أخرى" }
+                        }
+                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton({ dlg = "" }) { Text("إلغاء") } })
+        }
+        "acc", "log", "tpl", "printer", "backup", "about" -> ToolDialogs(dlg, { dlg = it }, book, api, dao, scope)
+    }
+}

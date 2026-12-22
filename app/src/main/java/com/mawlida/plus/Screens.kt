@@ -70,14 +70,17 @@ private fun RingCard(title: String, frac: Float, color: Color, count: Int, amoun
 @Composable
 fun StatsTab(
     s: Screen.Home, b: Book, month: String, onMonth: (String) -> Unit, limited: Boolean, alerts: List<String>,
-    dues: @Composable () -> Unit
+    dues: @Composable () -> Unit, wallet: @Composable () -> Unit
 ) {
-    var showDues by remember { mutableStateOf(false) }
-    if (showDues) {
-        BackHandler { showDues = false }
+    var page by remember { mutableStateOf(0) } // 0 = statistics, 1 = dues, 2 = wallet, 3 = subscribers with a balance
+    val showDues = { page = 1 }
+    if (page != 0) {
+        BackHandler { page = 0 }
         Column(Modifier.fillMaxSize()) {
-            TextButton({ showDues = false }, Modifier.padding(start = 8.dp)) { Text("→ رجوع إلى الإحصائيات") }
-            Box(Modifier.weight(1f)) { dues() }
+            TextButton({ page = 0 }, Modifier.padding(start = 8.dp)) { Text("→ رجوع إلى الإحصائيات") }
+            Box(Modifier.weight(1f)) {
+                when (page) { 1 -> dues(); 2 -> wallet(); else -> CreditList(b) }
+            }
         }
         return
     }
@@ -118,6 +121,8 @@ fun StatsTab(
             }
         }
         item { BigCard("المبلغ الكلي", money(b.totalDue), Modifier.fillMaxWidth()) }
+        if (!limited) item { BigCard("المحفظة", money(b.walletBalance), Modifier.fillMaxWidth().clickable { page = 2 }) }
+        item { BigCard("مجموع أرصدة المشتركين المتبقية", money(b.totalCredit), Modifier.fillMaxWidth().clickable { page = 3 }) }
         item { OutlinedButton({ showDues = true }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp)) {
             Text("المستحقات والدفعات وتسجيل دفعة") } }
         if (!limited) item {
@@ -126,7 +131,6 @@ fun StatsTab(
                 StatCard("الصافي", money(b.net), Modifier.weight(1f), accent = true)
             }
         }
-        if (!limited) item { StatCard("رصيد المحفظة", money(b.walletBalance), Modifier.fillMaxWidth()) }
         if (!limited) item { ReportsButton(b) }
         if (b.types.all { it.ampPrice == 0L })
             item {
@@ -135,5 +139,40 @@ fun StatsTab(
                         Modifier.padding(16.dp), fontSize = 14.sp)
                 }
             }
+    }
+}
+
+/** Subscribers who paid more than they owe this month. */
+@Composable
+fun CreditList(b: Book) {
+    val rows = b.active.map { it to (b.paid(it) - b.due(it)) }.filter { it.second > 0 }.sortedByDescending { it.second }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("المشتركون أصحاب الرصيد", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        if (rows.isEmpty()) Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("📭", fontSize = 56.sp)
+            Spacer(Modifier.height(12.dp))
+            Text("لا يوجد أي بيانات لعرضها", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("لا توجد حركات رصيد.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(rows, key = { it.first.id }) { (s, extra) ->
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${s.serial}. ${s.name}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                        Text(money(extra), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WalletPage(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("المحفظة", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        WalletSection(b, dao, scope)
     }
 }

@@ -68,24 +68,13 @@ fun reminderText(c: Context, name: String, amount: String, month: String) =
 
 @SuppressLint("MissingPermission")
 @Composable
-fun ToolsSection(book: Book, api: Api, dao: AppDao, scope: CoroutineScope, onLinked: (String) -> Unit) {
+fun ToolDialogs(dlg: String, setDlg: (String) -> Unit, book: Book, api: Api, dao: AppDao, scope: CoroutineScope) {
     val ctx = LocalContext.current
-    var dlg by remember { mutableStateOf("") }
-    Text("الأدوات والإعدادات", fontWeight = FontWeight.Bold)
-    var guardOn by remember { mutableStateOf(LocalPrefs.guardOn(ctx)) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("طلب البصمة أو قفل الشاشة قبل الحذف", Modifier.weight(1f))
-        Switch(guardOn, { guardOn = it; LocalPrefs.setGuard(ctx, it) })
-    }
-    listOf("tpl" to "رسالة تذكير واتساب", "printer" to "إعدادات الطابعة والوصل", "acc" to "المحاسبون",
-        "log" to "سجل النشاط", "backup" to "نسخة احتياطية واستعادة", "about" to "حول التطبيق").forEach { (k, t) ->
-        OutlinedButton({ dlg = k }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text(t) }
-    }
     when (dlg) {
-        "acc" -> AccountantsDialog(api, scope) { dlg = "" }
+        "acc" -> AccountantsDialog(api, scope) { setDlg("") }
         "log" -> {
             val rows = remember { ActLog.all(ctx) }
-            AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("سجل النشاط") },
+            AlertDialog(onDismissRequest = { setDlg("") }, title = { Text("سجل النشاط") },
                 text = {
                     if (rows.isEmpty()) Text("لا توجد عمليات مسجلة بعد")
                     else LazyColumn(Modifier.heightIn(max = 380.dp)) {
@@ -97,25 +86,25 @@ fun ToolsSection(book: Book, api: Api, dao: AppDao, scope: CoroutineScope, onLin
                             }
                         }
                     }
-                }, confirmButton = { TextButton({ dlg = "" }) { Text("إغلاق") } })
+                }, confirmButton = { TextButton({ setDlg("") }) { Text("إغلاق") } })
         }
         "tpl" -> {
             var v by remember { mutableStateOf(LocalPrefs.template(ctx)) }
-            AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("رسالة التذكير") },
+            AlertDialog(onDismissRequest = { setDlg("") }, title = { Text("رسالة التذكير") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("استخدم {الاسم} و{المبلغ} و{الشهر} وسيتم استبدالها تلقائياً.", fontSize = 13.sp)
                         OutlinedTextField(v, { v = it }, Modifier.fillMaxWidth(), minLines = 3)
                     }
                 },
-                confirmButton = { TextButton({ LocalPrefs.setTemplate(ctx, v.ifBlank { LocalPrefs.DEFAULT_TEMPLATE }); dlg = "" }) { Text("حفظ") } },
+                confirmButton = { TextButton({ LocalPrefs.setTemplate(ctx, v.ifBlank { LocalPrefs.DEFAULT_TEMPLATE }); setDlg("") }) { Text("حفظ") } },
                 dismissButton = { TextButton({ v = LocalPrefs.DEFAULT_TEMPLATE }) { Text("الافتراضي") } })
         }
         "printer" -> {
             var paper by remember { mutableStateOf(LocalPrefs.paper(ctx)) }
             var title by remember { mutableStateOf(LocalPrefs.receiptTitle(ctx)) }
             var foot by remember { mutableStateOf(LocalPrefs.receiptFooter(ctx)) }
-            AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("الطابعة والوصل") },
+            AlertDialog(onDismissRequest = { setDlg("") }, title = { Text("الطابعة والوصل") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -150,13 +139,13 @@ fun ToolsSection(book: Book, api: Api, dao: AppDao, scope: CoroutineScope, onLin
                     }
                 },
                 confirmButton = { TextButton({
-                    LocalPrefs.setPaper(ctx, paper); LocalPrefs.setReceiptTitle(ctx, title); LocalPrefs.setReceiptFooter(ctx, foot); dlg = ""
+                    LocalPrefs.setPaper(ctx, paper); LocalPrefs.setReceiptTitle(ctx, title); LocalPrefs.setReceiptFooter(ctx, foot); setDlg("")
                 }) { Text("حفظ") } },
-                dismissButton = { TextButton({ dlg = "" }) { Text("إلغاء") } })
+                dismissButton = { TextButton({ setDlg("") }) { Text("إلغاء") } })
         }
         "backup" -> {
             var msg by remember { mutableStateOf("") }
-            AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("نسخة احتياطية") },
+            AlertDialog(onDismissRequest = { setDlg("") }, title = { Text("نسخة احتياطية") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("أنشئ نسخة وأرسلها لنفسك. للاستعادة: انسخ نص النسخة ثم اضغط استعادة (لا تتأثر بياناتك الحالية، تُضاف المفقودة فقط).", fontSize = 13.sp)
@@ -190,12 +179,12 @@ fun ToolsSection(book: Book, api: Api, dao: AppDao, scope: CoroutineScope, onLin
                             } catch (e: Exception) { "النص المنسوخ ليس نسخة صالحة" }
                         }
                     }) { Text("استعادة من المنسوخ") }
-                    TextButton({ dlg = "" }) { Text("إغلاق") }
+                    TextButton({ setDlg("") }) { Text("إغلاق") }
                 } })
         }
-        "about" -> AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("مولدة بلس") },
+        "about" -> AlertDialog(onDismissRequest = { setDlg("") }, title = { Text("مولدة بلس") },
             text = { Text("تطبيق لإدارة المولدة: المشتركون والمستحقات والمصروفات والمحفظة، ويعمل دون إنترنت ويزامن تلقائياً.") },
-            confirmButton = { TextButton({ dlg = "" }) { Text("حسناً") } })
+            confirmButton = { TextButton({ setDlg("") }) { Text("حسناً") } })
     }
 }
 

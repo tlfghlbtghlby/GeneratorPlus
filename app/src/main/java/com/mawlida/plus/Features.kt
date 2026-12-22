@@ -70,6 +70,7 @@ class Book(
     val totalDue get() = active.sumOf { due(it) }
     val totalPaid get() = pays.filter { it.month == month }.sumOf { it.amount }
     val totalLeft get() = active.sumOf { left(it) }
+    val totalCredit get() = active.sumOf { (paid(it) - due(it)).coerceAtLeast(0) }
     val totalAmps get() = active.sumOf { it.amps }
     val totalExpenses get() = res.filter { it.month == month }.sumOf { it.amount }
     val net get() = totalPaid - totalExpenses
@@ -156,19 +157,12 @@ fun OwnerShell(
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (curTab) {
-                0 -> StatsTab(s, book, month, { month = it }, limited, alerts) {
-                    DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited)
-                }
+                0 -> StatsTab(s, book, month, { month = it }, limited, alerts,
+                    dues = { DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited) },
+                    wallet = { WalletPage(book, dao, scope) })
                 1 -> SubscribersTab(book, dao, scope, readOnly = limited)
                 3 -> FinanceTab(book, month, { month = it }, dao, scope)
-                else -> HomeScreen(api, s, mode, onMode, onRefresh, onLogout, limited = limited, syncSlot = {
-                    SyncCard(sync)
-                    if (!limited) {
-                        RecycleButton(book, dao, scope)
-                        ToolsSection(book, api, dao, scope, onLinked = { o ->
-                            rolePrefs.edit().putString("acc_" + api.userId, o).apply(); accOwner = o; tab = 0 })
-                    }
-                })
+                else -> SettingsTab(api, s, mode, onMode, onRefresh, onLogout, limited, book, dao, scope, sync)
             }
         }
     }
