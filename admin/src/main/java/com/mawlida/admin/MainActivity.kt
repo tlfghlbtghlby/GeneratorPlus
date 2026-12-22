@@ -228,6 +228,7 @@ fun planName(p: String) = when (p) {
 fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, reload: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var pwd by remember { mutableStateOf(false) }
 
     fun apply(plan: String, starts: Long, expires: Long, active: Boolean) {
         busy = true; error = ""
@@ -240,6 +241,7 @@ fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, 
     val base = if (o.expiresAt > now) o.expiresAt else now
     val day = 86_400_000L
 
+    if (pwd) SetOwnerPasswordDialog(api, o, scope) { pwd = false }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
         title = { Text(o.generatorName.ifBlank { o.ownerName }) },
@@ -259,6 +261,7 @@ fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, 
                     OutlinedButton({ apply("yearly", if (o.startsAt > 0) minOf(o.startsAt, now) else now, base + 365 * day, true) },
                         enabled = !busy, modifier = Modifier.weight(1f)) { Text("+سنة", fontSize = 12.sp) }
                 }
+                OutlinedButton({ pwd = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("تعيين كلمة مرور جديدة") }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton({ apply(o.plan.ifBlank { "trial" }, o.startsAt.takeIf { it > 0 } ?: now,
                         if (o.expiresAt > 0) o.expiresAt else now + 15 * day, !o.active) },
@@ -478,6 +481,60 @@ fun PasswordDialog(api: Api, scope: CoroutineScope, onClose: () -> Unit) {
                     }
                 }
             }) { Text("حفظ") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("إلغاء") } }
+    )
+}
+
+
+@Composable
+fun SetOwnerPasswordDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit) {
+    var pw by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var done by remember { mutableStateOf<String?>(null) }   // null = not done; "" = done with a typed password
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+
+    if (done != null) {
+        AlertDialog(onDismissRequest = onClose, title = { Text("تم تغيير كلمة المرور") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (done!!.isNotEmpty()) {
+                        Text("كلمة المرور الجديدة (تظهر مرة واحدة فقط):")
+                        Text(done!!, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text("سلّمها لصاحب المولدة ليغيّرها بنفسه بعد الدخول. لا تُحفظ في أي مكان.", fontSize = 12.sp)
+                    } else Text("تم تعيين كلمة المرور التي كتبتها.")
+                }
+            },
+            confirmButton = { TextButton(onClose) { Text("إغلاق") } },
+            dismissButton = if (done!!.isNotEmpty()) ({
+                TextButton({
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("pw", done))
+                }) { Text("نسخ") }
+            }) else null)
+        return
+    }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("كلمة مرور جديدة") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("لا يمكن عرض كلمة المرور القديمة، فهي محفوظة مشفّرة. اكتب كلمة جديدة (8 أحرف على الأقل) أو اتركها فارغة ليولّد التطبيق كلمة قوية.", fontSize = 13.sp)
+                OutlinedTextField(pw, { pw = it }, label = { Text("كلمة المرور الجديدة (اختياري)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                if (pw.isNotEmpty() && pw.length < 8) { error = "كلمة المرور أقل من 8 أحرف"; return@TextButton }
+                busy = true; error = ""
+                scope.launch {
+                    try { done = api.setOwnerPassword(o.id, pw) ?: "" }
+                    catch (e: ApiException) { error = e.message ?: "حدث خطأ"; busy = false }
+                }
+            }) { Text("تعيين") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("إلغاء") } }
     )

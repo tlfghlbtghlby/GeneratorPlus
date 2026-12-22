@@ -183,6 +183,14 @@ class Api(ctx: Context) {
         call("POST", rest("app_config?on_conflict=key"), body, prefer = "resolution=merge-duplicates")
     }
 
+    /** Sets a new password for an owner. Returns the generated password when none was given; the old one is never readable. */
+    suspend fun setOwnerPassword(ownerId: String, password: String): String? {
+        val o = JSONObject().put("owner_id", ownerId)
+        if (password.isNotEmpty()) o.put("password", password)
+        val r = JSONObject(call("POST", "$SUPABASE_URL/functions/v1/admin-set-password", o.toString()))
+        return if (r.has("password")) r.getString("password") else null
+    }
+
     suspend fun send(title: String, body: String, link: String, targetOwner: String?): SendResult {
         val o = JSONObject().put("title", title).put("body", body).put("link", link)
         if (targetOwner != null) o.put("target_owner", targetOwner)
