@@ -73,7 +73,6 @@ fun StatsTab(
     dues: @Composable () -> Unit, wallet: @Composable () -> Unit
 ) {
     var page by remember { mutableStateOf(0) } // 0 = statistics, 1 = dues, 2 = wallet, 3 = subscribers with a balance
-    val showDues = { page = 1 }
     if (page != 0) {
         BackHandler { page = 0 }
         Column(Modifier.fillMaxSize()) {
@@ -115,15 +114,15 @@ fun StatsTab(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 RingCard("تم التسديد", paidCount.toFloat() / total, MaterialTheme.colorScheme.primary, paidCount, b.totalPaid,
-                    Modifier.weight(1f)) { showDues = true }
+                    Modifier.weight(1f)) { page = 1 }
                 RingCard("مستحق التسديد", unpaidCount.toFloat() / total, red, unpaidCount, b.totalLeft,
-                    Modifier.weight(1f)) { showDues = true }
+                    Modifier.weight(1f)) { page = 1 }
             }
         }
         item { BigCard("المبلغ الكلي", money(b.totalDue), Modifier.fillMaxWidth()) }
         if (!limited) item { BigCard("المحفظة", money(b.walletBalance), Modifier.fillMaxWidth().clickable { page = 2 }) }
         item { BigCard("مجموع أرصدة المشتركين المتبقية", money(b.totalCredit), Modifier.fillMaxWidth().clickable { page = 3 }) }
-        item { OutlinedButton({ showDues = true }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp)) {
+        item { OutlinedButton({ page = 1 }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp)) {
             Text("المستحقات والدفعات وتسجيل دفعة") } }
         if (!limited) item {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
