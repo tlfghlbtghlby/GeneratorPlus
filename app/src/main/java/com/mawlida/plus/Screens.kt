@@ -78,7 +78,7 @@ fun StatsTab(
         Column(Modifier.fillMaxSize()) {
             TextButton({ page = 0 }, Modifier.padding(start = 8.dp)) { Text("→ رجوع إلى الإحصائيات") }
             Box(Modifier.weight(1f)) {
-                when (page) { 1 -> dues(); 2 -> wallet(); else -> CreditList(b) }
+                when (page) { 1 -> dues(); 2 -> wallet(); 4 -> AmpsBreakdown(b); else -> CreditList(b) }
             }
         }
         return
@@ -108,7 +108,7 @@ fun StatsTab(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 BigCard("عدد المشتركين", b.active.size.toString(), Modifier.weight(1f))
-                BigCard("عدد الأمبيرات", b.totalAmps.toString(), Modifier.weight(1f))
+                BigCard("عدد الأمبيرات", b.totalAmps.toString(), Modifier.weight(1f).clickable { page = 4 })
             }
         }
         item {
@@ -173,5 +173,36 @@ fun WalletPage(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
         Text("المحفظة", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
         WalletSection(b, dao, scope)
+    }
+}
+
+
+/** Real amps delivered: the paid ones and the gifted ones, with the subscribers who got a gift. */
+@Composable
+fun AmpsBreakdown(b: Book) {
+    val gifted = b.active.filter { it.giftAmps > 0 }.sortedByDescending { it.giftAmps }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { BigCard("العدد الحقيقي للأمبيرات", b.totalAmps.toString(), Modifier.fillMaxWidth()) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                BigCard("أمبيرات مدفوعة", b.paidAmps.toString(), Modifier.weight(1f))
+                BigCard("أمبيرات هدية", b.giftAmps.toString(), Modifier.weight(1f))
+            }
+        }
+        item { Text("المدفوعة هي التي تُحسب بالمال، والهدية لا تُحسب على المشترك لكنها تستهلك من المولدة.", fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { Text(if (gifted.isEmpty()) "لا توجد أمبيرات هدية. تضيفها من تعديل المشترك." else "المشتركون الذين لديهم هدية", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+        items(gifted) { s ->
+            Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("🎁", fontSize = 22.sp); Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.name, fontWeight = FontWeight.Bold)
+                        Text("مدفوعة ${s.amps} + هدية ${s.giftAmps}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("${s.amps + s.giftAmps} أمبير", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
     }
 }

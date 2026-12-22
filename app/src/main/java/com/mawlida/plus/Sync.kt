@@ -97,6 +97,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
                 .put("sub_type_id", if (s.typeId.isEmpty()) JSONObject.NULL else s.typeId)
                 .put("board_id", if (s.boardId.isEmpty()) JSONObject.NULL else s.boardId)
                 .put("fuse_id", if (s.fuseId.isEmpty()) JSONObject.NULL else s.fuseId)
+                .put("fixed_amount", s.fixedAmount).put("gift_amps", s.giftAmps)
                 .put("deleted_at", isoOrNull(s.deletedAt))
             if (!s.pushed) api.insertRow("subscribers", JSONObject(mutable.toString()).put("id", s.id).put("owner_id", owner))
             api.patchRow("subscribers", s.id, mutable)
@@ -200,7 +201,8 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
                 if (o.isNull("sub_type_id")) "" else o.getString("sub_type_id"),
                 o.optString("notes", ""), api.parseServerTime(o.getString("created_at")),
                 api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0, o.optString("public_token", ""),
-                if (o.isNull("board_id")) "" else o.getString("board_id"), if (o.isNull("fuse_id")) "" else o.getString("fuse_id")))
+                if (o.isNull("board_id")) "" else o.getString("board_id"), if (o.isNull("fuse_id")) "" else o.getString("fuse_id"),
+                o.optLong("fixed_amount", 0), o.optInt("gift_amps", 0)))
         }
         pullTable("payments") { o ->
             val id = o.getString("id")

@@ -70,7 +70,8 @@ class Book(
     /** Price for a month = sum of all pricings added for that month (e.g. 6000 then another 5000); if none, the type's base price. */
     fun priceAt(typeId: String, m: String): Long =
         prices.filter { it.typeId == typeId && it.month.startsWith(m) }.takeIf { it.isNotEmpty() }?.sumOf { it.price } ?: (price[typeId] ?: 0L)
-    fun dueIn(s: SubscriberE, m: String) = s.amps.toLong() * priceAt(s.typeId, m)
+    /** A subscriber with a fixed monthly amount pays it every month regardless of the pricing. */
+    fun dueIn(s: SubscriberE, m: String) = if (s.fixedAmount > 0) s.fixedAmount else s.amps.toLong() * priceAt(s.typeId, m)
     fun paidIn(s: SubscriberE, m: String) = pays.filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
     /** Every pricing added for the subscriber's type is its own charge (dated), never merged; payments settle the oldest first. */
     private class Ch(val date: String, val amount: Long, val manualId: String? = null, val note: String = "")
@@ -81,6 +82,10 @@ class Book(
         // pricings dated before the subscriber joined are not charged to him automatically; the owner adds a manual debt instead
         val own = prices.filter { it.typeId == s.typeId && it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) }
         val list = ArrayList<Ch>()
+        if (s.fixedAmount > 0) {
+            var m = start; var n = 0
+            while (m <= end && n < 240) { list.add(Ch("$m-01", s.fixedAmount)); m = shiftMonth(m, 1); n++ }
+        } else {
         own.forEach { list.add(Ch(full(it.month), s.amps.toLong() * it.price)) }
         val base = price[s.typeId] ?: 0L
         if (base > 0) {
@@ -89,6 +94,7 @@ class Book(
                 if (prices.none { it.typeId == s.typeId && it.month.startsWith(m) }) list.add(Ch("$m-01", s.amps.toLong() * base))
                 m = shiftMonth(m, 1); n++
             }
+        }
         }
         manual.filter { it.subscriberId == s.id }.forEach { list.add(Ch(it.date, it.amount, it.id, it.note)) }
         var rest = pays.filter { it.subscriberId == s.id }.sumOf { it.amount }
@@ -111,7 +117,10 @@ class Book(
     val totalPaid get() = pays.filter { it.month == month }.sumOf { it.amount }
     val totalLeft get() = active.sumOf { left(it) }
     val totalCredit get() = active.sumOf { (paid(it) - due(it)).coerceAtLeast(0) }
-    val totalAmps get() = active.sumOf { it.amps }
+    /** Amps that are charged (paid for), amps given as gifts, and the real total delivered. */
+    val paidAmps get() = active.sumOf { it.amps }
+    val giftAmps get() = active.sumOf { it.giftAmps }
+    val totalAmps get() = paidAmps + giftAmps
     val totalExpenses get() = res.filter { it.month == month }.sumOf { it.amount }
     val net get() = totalPaid - totalExpenses
     val walletBalance get() = wallet.sumOf { if (it.kind == "deposit") it.amount else -it.amount }

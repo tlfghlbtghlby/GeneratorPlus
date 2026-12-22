@@ -111,6 +111,8 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                         b.fuses.firstOrNull { it.id == s.fuseId }?.let { InfoRow("🔋", "الفيز", it.name) }
                         InfoRow("#", "رقم الجوزة", s.serial.toString())
                         InfoRow("⚡", "عدد الامبيرات", s.amps.toString())
+                        if (s.giftAmps > 0) InfoRow("🎁", "أمبير هدية", s.giftAmps.toString())
+                        if (s.fixedAmount > 0) InfoRow("💵", "مبلغ شهري ثابت", money(s.fixedAmount))
                         InfoRow("🧩", "الاشتراك", type?.name ?: "—")
                         if (s.phone.isNotBlank()) InfoRow("📞", "الهاتف", s.phone)
                         InfoRow("📋", "حالة الاشتراك", "مفعل", Color(0xFF4CAF50))
@@ -299,6 +301,8 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
     var name by remember { mutableStateOf(cur?.name ?: "") }
     var amps by remember { mutableStateOf(cur?.amps?.toString() ?: "") }
     var serial by remember { mutableStateOf(cur?.serial?.toString() ?: "") }
+    var gift by remember { mutableStateOf(cur?.giftAmps?.takeIf { it > 0 }?.toString() ?: "") }
+    var fixed by remember { mutableStateOf(cur?.fixedAmount?.takeIf { it > 0 }?.toString() ?: "") }
     var typeId by remember { mutableStateOf(cur?.typeId ?: b.types.firstOrNull()?.id ?: "") }
     var phone by remember { mutableStateOf(cur?.phone ?: "") }
     var note by remember { mutableStateOf(cur?.note ?: "") }
@@ -333,6 +337,10 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             }
             FormField(name, { name = it }, "اسم المشترك", "👤", max = 60)
             FormField(amps, { amps = it }, "عدد الامبيرات", "⚡", number = true, max = 4)
+            FormField(gift, { gift = it }, "أمبير هدية (غير محسوب بالمال)", "🎁", number = true, max = 4)
+            FormField(fixed, { fixed = it }, "مبلغ شهري ثابت (بدون تسعيرة)", "💵", number = true, max = 9)
+            Text("إذا كتبت مبلغاً ثابتاً يدفعه المشترك كل شهر نفس المبلغ بغض النظر عن التسعيرة. أمبيرات الهدية لا تُحسب عليه، لكنها تظهر في الإحصائيات ضمن العدد الحقيقي.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FormField(serial, { serial = it }, "رقم الجوزة", "#", number = true, max = 6)
             OutlinedButton({ sheet = true }, Modifier.fillMaxWidth().height(62.dp), shape = RoundedCornerShape(20.dp)) {
                 Text("🧩", fontSize = 20.sp); Spacer(Modifier.width(10.dp))
@@ -372,10 +380,12 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
         }
         Spacer(Modifier.height(8.dp))
         Button({
-            val a = amps.toIntOrNull()
+            val a = amps.toIntOrNull() ?: 0
+            val g = gift.toIntOrNull() ?: 0
+            val fx = fixed.toLongOrNull() ?: 0L
             when {
                 name.isBlank() -> err = "اكتب اسم المشترك"
-                a == null || a <= 0 -> err = "اكتب عدد الامبيرات"
+                a <= 0 && g <= 0 && fx <= 0 -> err = "اكتب عدد الامبيرات"
                 typeId.isEmpty() -> err = "اختر الاشتراك (أضف اشتراكاً من الإعدادات أولاً)"
                 else -> {
                     val lastDay = Calendar.getInstance().apply { set(yy, mm - 1, 1) }.getActualMaximum(Calendar.DAY_OF_MONTH)
@@ -383,9 +393,9 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                     val sr = serial.toIntOrNull()
                     scope.launch {
                         val now = System.currentTimeMillis()
-                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true, boardId = boardId, fuseId = fuseId))
+                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g))
                         else dao.put(cur.copy(name = name.trim(), phone = phone.trim(), amps = a, typeId = typeId, note = note.trim(),
-                            serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, createdAt = created, updatedAt = now, dirty = true, attempts = 0))
+                            serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, createdAt = created, updatedAt = now, dirty = true, attempts = 0))
                     }
                     onClose()
                 }

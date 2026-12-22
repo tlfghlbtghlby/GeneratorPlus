@@ -113,12 +113,12 @@ object MoliImport {
                 it.s("houseNumber")?.let { h -> extra.add("رقم الدار: $h") }
                 if (it.l("amperDiscount") > 0) extra.add("خصم ${it.l("amperDiscount")} أمبير")
                 if (it.b("isFree")) extra.add("اشتراك مجاني")
-                if (it.l("fixedDueAmount") > 0) extra.add("مبلغ مقطوع ${it.l("fixedDueAmount")}")
                 if (!it.b("isActive")) extra.add("غير مفعل")
                 val e = SubscriberE(uid(it.s("id")), it.l("index").toInt(), it.s("name") ?: "مشترك", it.s("phoneNumber") ?: "",
                     it.l("amperCount").toInt(), uid(it.s("subscriptionId")), extra.joinToString(" | "),
                     ts(it.s("createdAt"), now), now, null, true,
-                    boardId = it.s("boardId")?.let { x -> uid(x) } ?: "", fuseId = it.s("phaseId")?.let { x -> uid(x) } ?: "")
+                    boardId = it.s("boardId")?.let { x -> uid(x) } ?: "", fuseId = it.s("phaseId")?.let { x -> uid(x) } ?: "",
+                    fixedAmount = it.l("fixedDueAmount"))
                 subById[it.s("id")] = e
                 dao.put(e)
             }
@@ -141,6 +141,7 @@ object MoliImport {
             rows(db, "RateDue").forEach { d ->
                 if (d.b("isCanceled")) { canceledDues++; return@forEach }
                 val sub = subById[d.s("subscriberId")] ?: return@forEach
+                if (sub.fixedAmount > 0) return@forEach
                 val rate = rateById[d.s("rateId")]
                 val since = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date(sub.createdAt))
                 val rateDate = rate?.s("date")?.take(10)
@@ -196,7 +197,7 @@ fun backupJson(b: Book): String {
     j.put("types", JSONArray(b.types.map { JSONObject().put("id", it.id).put("name", it.name).put("price", it.ampPrice) }))
     j.put("subs", JSONArray(b.subs.map { JSONObject().put("id", it.id).put("serial", it.serial).put("name", it.name)
         .put("phone", it.phone).put("amps", it.amps).put("type", it.typeId).put("note", it.note).put("c", it.createdAt)
-        .put("token", it.token).put("board", it.boardId).put("fuse", it.fuseId) }))
+        .put("token", it.token).put("board", it.boardId).put("fuse", it.fuseId).put("fixed", it.fixedAmount).put("gift", it.giftAmps) }))
     j.put("pays", JSONArray(b.pays.map { JSONObject().put("id", it.id).put("sub", it.subscriberId)
         .put("amount", it.amount).put("month", it.month).put("note", it.note).put("c", it.createdAt) }))
     j.put("res", JSONArray(b.res.map { JSONObject().put("id", it.id).put("kind", it.kind).put("amount", it.amount)
@@ -235,7 +236,8 @@ suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
     each("fuses") { o -> fuses.add(FuseE(o.getString("id"), o.getString("board"), o.getString("name"), now, null, true)) }
     each("subs") { o -> subs.add(SubscriberE(o.getString("id"), o.optInt("serial"), o.getString("name"), o.optString("phone"),
         o.optInt("amps"), o.optString("type"), o.optString("note"), o.optLong("c", now), now, null, true,
-        token = o.optString("token"), boardId = o.optString("board"), fuseId = o.optString("fuse"))) }
+        token = o.optString("token"), boardId = o.optString("board"), fuseId = o.optString("fuse"),
+        fixedAmount = o.optLong("fixed", 0), giftAmps = o.optInt("gift", 0))) }
     each("prices") { o -> prices.add(AmpPriceE(o.getString("id"), o.getString("type"), o.getString("date"), o.getLong("price"), now, null, true)) }
     each("pays") { o -> pays.add(PaymentE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
     each("res") { o -> res.add(ResourceE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }

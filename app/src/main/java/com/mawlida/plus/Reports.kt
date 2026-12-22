@@ -54,7 +54,7 @@ fun ReportsDialog(b: Book, onClose: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.error
     val costPerAmp = if (b.totalAmps > 0) b.totalExpenses / b.totalAmps else 0L
-    val avgPrice = if (b.totalAmps > 0) b.totalDue / b.totalAmps else 0L
+    val avgPrice = if (b.paidAmps > 0) b.totalDue / b.paidAmps else 0L
     val ratio = if (b.totalDue > 0) (b.totalPaid * 100 / b.totalDue).toInt() else 0
 
     AlertDialog(
