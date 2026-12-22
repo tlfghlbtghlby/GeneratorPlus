@@ -183,7 +183,9 @@ fun fmtDate(ms: Long) = if (ms <= 0) "-" else dateFmt.format(Date(ms))
 fun OwnersTab(api: Api, owners: List<Owner>, error: String, scope: CoroutineScope, reload: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var picked by remember { mutableStateOf<Owner?>(null) }
-    val shown = owners.filter {
+    var showTrash by remember { mutableStateOf(false) }
+    val trashCount = owners.count { it.trashed }
+    val shown = owners.filter { it.trashed == showTrash }.filter {
         query.isBlank() || it.generatorName.contains(query, true) || it.ownerName.contains(query, true) ||
             it.phone.contains(query) || it.email.contains(query, true)
     }
@@ -191,7 +193,12 @@ fun OwnersTab(api: Api, owners: List<Owner>, error: String, scope: CoroutineScop
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("بحث بالاسم أو المولدة أو الهاتف أو البريد") })
-        Text("عدد الحسابات: ${owners.size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!showTrash) Button({ }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الحسابات (${owners.size - trashCount})", fontSize = 13.sp) }
+            else OutlinedButton({ showTrash = false }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الحسابات (${owners.size - trashCount})", fontSize = 13.sp) }
+            if (showTrash) Button({ }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("🗑 سلة المحذوفات ($trashCount)", fontSize = 13.sp) }
+            else OutlinedButton({ showTrash = true }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("🗑 سلة المحذوفات ($trashCount)", fontSize = 13.sp) }
+        }
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         shown.forEach { o ->
             Card(Modifier.fillMaxWidth().clickable { picked = o }, shape = RoundedCornerShape(16.dp),
@@ -203,6 +210,7 @@ fun OwnersTab(api: Api, owners: List<Owner>, error: String, scope: CoroutineScop
                     Text("${o.governorate} ${o.area}".trim(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
                     val status = when {
+                        o.trashed -> "في السلة · يُحذف نهائياً بعد ${o.trashDaysLeft()} يوم"
                         !o.hasLicense -> "بلا اشتراك"
                         !o.active -> "موقوف"
                         o.expiresAt <= System.currentTimeMillis() -> "منتهي"
@@ -230,6 +238,16 @@ fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, 
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var pwd by remember { mutableStateOf(false) }
+    var askTrash by remember { mutableStateOf(false) }
+    var askPurge by remember { mutableStateOf(false) }
+
+    fun run(block: suspend () -> Unit) {
+        busy = true; error = ""
+        scope.launch {
+            try { block(); reload(); onClose() }
+            catch (e: ApiException) { error = e.message ?: "حدث خطأ"; busy = false }
+        }
+    }
 
     fun apply(plan: String, starts: Long, expires: Long, active: Boolean) {
         busy = true; error = ""
@@ -243,6 +261,14 @@ fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, 
     val day = 86_400_000L
 
     if (pwd) SetOwnerPasswordDialog(api, o, scope) { pwd = false }
+    if (askTrash) TrashDialog(api, o, onCancel = { askTrash = false }) { days -> askTrash = false; run { api.trashOwner(o.id, days) } }
+    if (askPurge) AlertDialog(
+        onDismissRequest = { askPurge = false },
+        title = { Text("حذف نهائي") },
+        text = { Text("سيُحذف حساب «${o.generatorName.ifBlank { o.ownerName }}» وكل بياناته فوراً ولا يمكن استرجاعه. هل أنت متأكد؟") },
+        confirmButton = { TextButton({ askPurge = false; run { api.purgeOwner(o.id) } }) { Text("نعم، احذف نهائياً", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ askPurge = false }) { Text("إلغاء") } }
+    )
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
         title = { Text(o.generatorName.ifBlank { o.ownerName }) },
@@ -255,6 +281,16 @@ fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, 
                         Text(o.email, Modifier.weight(1f), fontSize = 14.sp)
                         TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(o.email)) }) { Text("نسخ", fontSize = 12.sp) }
                     }
+                }
+                if (o.trashed) {
+                    Text("🗑 الحساب في سلة المحذوفات منذ ${fmtDate(o.deletedAt)} ويُحذف نهائياً في ${fmtDate(o.purgeAt)} (بعد ${o.trashDaysLeft()} يوم). لا يستطيع صاحبه الدخول حالياً.",
+                        color = MaterialTheme.colorScheme.error)
+                    Button({ run { api.restoreOwner(o.id) } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("استرجاع الحساب") }
+                    OutlinedButton({ askPurge = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text("حذف نهائي الآن", color = MaterialTheme.colorScheme.error)
+                    }
+                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                    return@Column
                 }
                 Text("النوع: ${planName(o.plan)}")
                 Text("البداية: ${fmtDate(o.startsAt)}  ·  النهاية: ${fmtDate(o.expiresAt)}")
@@ -281,9 +317,36 @@ fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, 
                         Text("إنهاء الآن", fontSize = 12.sp)
                     }
                 }
+                OutlinedButton({ askTrash = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("🗑 حذف الحساب", color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = { TextButton(enabled = !busy, onClick = onClose) { Text("إغلاق") } }
+    )
+}
+
+@Composable
+fun TrashDialog(api: Api, o: Owner, onCancel: () -> Unit, onConfirm: (Int) -> Unit) {
+    var days by remember { mutableStateOf("3") }
+    LaunchedEffect(Unit) {
+        try { (api.config()["trash_days"] as? Number)?.toInt()?.let { days = it.toString() } } catch (e: Exception) { }
+    }
+    val n = days.toIntOrNull()
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("حذف الحساب") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("سيُنقل «${o.generatorName.ifBlank { o.ownerName }}» إلى سلة المحذوفات ويُمنع صاحبه ومحاسبوه من الدخول فوراً. تبقى بياناته محفوظة طوال المدة التالية ويمكنك استرجاعه، ثم يُحذف نهائياً تلقائياً.")
+                OutlinedTextField(days, { days = it.filter { c -> c.isDigit() }.take(3) }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("مدة البقاء في السلة (أيام)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (n == null || n !in 1..365) Text("المدة يجب أن تكون بين 1 و 365", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            }
+        },
+        confirmButton = { TextButton(enabled = n != null && n in 1..365, onClick = { onConfirm(n!!) }) { Text("نقل إلى السلة", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onCancel) { Text("إلغاء") } }
     )
 }
 
@@ -351,6 +414,7 @@ fun SettingsTab(api: Api, scope: CoroutineScope) {
     )
     val values = remember { mutableStateOf(mapOf<String, String>()) }
     var trial by remember { mutableStateOf("15") }
+    var trashDays by remember { mutableStateOf("3") }
     var maintenance by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -362,6 +426,7 @@ fun SettingsTab(api: Api, scope: CoroutineScope) {
             val c = api.config()
             values.value = keys.associate { (k, _) -> k to ((c[k] as? String) ?: "") }
             trial = ((c["trial_days"] as? Number)?.toInt() ?: 15).toString()
+            trashDays = ((c["trash_days"] as? Number)?.toInt() ?: 3).toString()
             maintenance = (c["maintenance"] as? Boolean) ?: false
             loaded = true
         } catch (e: ApiException) { error = e.message ?: "حدث خطأ" }
@@ -377,6 +442,9 @@ fun SettingsTab(api: Api, scope: CoroutineScope) {
         OutlinedTextField(trial, { trial = it.filter { c -> c.isDigit() }.take(3) }, Modifier.fillMaxWidth(),
             singleLine = true, label = { Text("مدة التجربة بالأيام للحسابات الجديدة") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = loaded)
+        OutlinedTextField(trashDays, { trashDays = it.filter { c -> c.isDigit() }.take(3) }, Modifier.fillMaxWidth(),
+            singleLine = true, label = { Text("المدة الافتراضية لبقاء الحساب المحذوف في السلة (أيام)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = loaded)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("وضع الصيانة (يوقف التطبيق للجميع مؤقتاً)", Modifier.weight(1f))
             Switch(maintenance, { maintenance = it }, enabled = loaded)
@@ -391,6 +459,9 @@ fun SettingsTab(api: Api, scope: CoroutineScope) {
                     val days = trial.toIntOrNull()
                     if (days == null || days !in 1..365) throw ApiException("مدة التجربة يجب أن تكون بين 1 و 365")
                     api.setConfig("trial_days", days)
+                    val td = trashDays.toIntOrNull()
+                    if (td == null || td !in 1..365) throw ApiException("مدة السلة يجب أن تكون بين 1 و 365")
+                    api.setConfig("trash_days", td)
                     api.setConfig("maintenance", maintenance)
                     msg = "تم الحفظ"
                 } catch (e: ApiException) { error = e.message ?: "حدث خطأ" }

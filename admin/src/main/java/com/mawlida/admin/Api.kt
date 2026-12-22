@@ -24,8 +24,12 @@ data class Owner(
     val id: String, val ownerName: String, val phone: String, val generatorName: String,
     val governorate: String, val area: String,
     val plan: String, val startsAt: Long, val expiresAt: Long, val active: Boolean, val hasLicense: Boolean,
-    val email: String = ""
+    val email: String = "",
+    val deletedAt: Long = 0L, val purgeAt: Long = 0L
 ) {
+    val trashed: Boolean get() = deletedAt > 0
+    fun trashDaysLeft(now: Long = System.currentTimeMillis()): Int =
+        if (purgeAt <= now) 0 else (((purgeAt - now) + 86_399_999L) / 86_400_000L).toInt()
     fun daysLeft(now: Long = System.currentTimeMillis()): Int =
         if (expiresAt <= now) 0 else (((expiresAt - now) + 86_399_999L) / 86_400_000L).toInt()
 }
@@ -150,7 +154,7 @@ class Api(ctx: Context) {
 
     suspend fun owners(): List<Owner> {
         val ps = JSONArray(call("GET", rest(
-            "profiles?select=owner_id,owner_name,phone,generator_name,governorate,area&order=created_at.desc&limit=1000")))
+            "profiles?select=owner_id,owner_name,phone,generator_name,governorate,area,deleted_at,purge_at&order=created_at.desc&limit=1000")))
         val ls = JSONArray(call("GET", rest("licenses?select=owner_id,plan,starts_at,expires_at,active&limit=1000")))
         val emails = HashMap<String, String>()
         try {
@@ -167,7 +171,9 @@ class Api(ctx: Context) {
                 p.optString("governorate"), p.optString("area"),
                 l?.optString("plan") ?: "", l?.let { x -> parseTime(x.getString("starts_at")) } ?: 0L,
                 l?.let { x -> parseTime(x.getString("expires_at")) } ?: 0L,
-                l?.optBoolean("active") ?: false, l != null, emails[id] ?: "")
+                l?.optBoolean("active") ?: false, l != null, emails[id] ?: "",
+                if (p.isNull("deleted_at")) 0L else parseTime(p.getString("deleted_at")),
+                if (p.isNull("purge_at")) 0L else parseTime(p.getString("purge_at")))
         }
     }
 
@@ -175,6 +181,19 @@ class Api(ctx: Context) {
         val body = JSONObject().put("plan", plan).put("starts_at", iso(startsAt))
             .put("expires_at", iso(expiresAt)).put("active", active).toString()
         call("PATCH", rest("licenses?owner_id=eq.$ownerId"), body)
+    }
+
+    /** Moves an account to the trash; it can be restored until [days] pass, then it is erased for good. */
+    suspend fun trashOwner(ownerId: String, days: Int) {
+        call("POST", rest("rpc/admin_trash_owner"), JSONObject().put("p_owner", ownerId).put("p_days", days).toString())
+    }
+
+    suspend fun restoreOwner(ownerId: String) {
+        call("POST", rest("rpc/admin_restore_owner"), JSONObject().put("p_owner", ownerId).toString())
+    }
+
+    suspend fun purgeOwner(ownerId: String) {
+        call("POST", rest("rpc/admin_purge_owner"), JSONObject().put("p_owner", ownerId).toString())
     }
 
     suspend fun config(): Map<String, Any?> {
