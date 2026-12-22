@@ -156,7 +156,7 @@ fun SettingsTab(
         Spacer(Modifier.height(20.dp))
         OutlinedButton(onRefresh, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp)) { Text("تحديث") }
         TextButton(onLogout, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
-        TextButton({ dlg = "delete" }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
+        if (!limited) TextButton({ dlg = "delete" }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
         Spacer(Modifier.height(24.dp))
     }
 
@@ -183,12 +183,18 @@ fun SettingsTab(
             text = { Column { ContactButtons(s.settings) } }, confirmButton = { TextButton({ dlg = "" }) { Text("إغلاق") } })
         "delete" -> {
             var err by remember { mutableStateOf("") }
+            var typed by remember { mutableStateOf("") }
+            val need = LocalPrefs.gen(ctx).ifBlank { s.profile?.generatorName ?: "" }.trim().ifBlank { "حذف" }
+            val ok = typed.trim() == need
             AlertDialog(
                 onDismissRequest = { dlg = "" },
                 title = { Text("حذف الحساب نهائياً") },
                 text = {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("سيتم حذف حسابك وجميع بياناتك (المشتركين والديون والدفعات والمصروفات) ولا يمكن التراجع عن ذلك.")
+                        Text(if (need == "حذف") "للتأكيد اكتب كلمة: حذف" else "للتأكيد اكتب اسم المولدة كما هو: $need", fontWeight = FontWeight.Bold)
+                        OutlinedTextField(typed, { typed = it; err = "" }, Modifier.fillMaxWidth(), singleLine = true,
+                            shape = RoundedCornerShape(14.dp), placeholder = { Text(need) })
                         if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
                     }
                 },
@@ -198,7 +204,7 @@ fun SettingsTab(
                             try { api.deleteMyAccount(); dlg = ""; onLogout() }
                             catch (e: Exception) { err = "تعذّر حذف الحساب، حاول مرة أخرى" }
                         }
-                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                    }, enabled = ok) { Text("حذف", color = if (ok) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline) }
                 },
                 dismissButton = { TextButton({ dlg = "" }) { Text("إلغاء") } })
         }
