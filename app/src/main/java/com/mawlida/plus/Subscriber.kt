@@ -151,7 +151,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("سجل المستحقات", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    if (!readOnly && debts.size >= 2 && Me.can("pay")) {
+                    if (debts.size >= 2 && Me.can("pay")) {
                         OutlinedButton({ multiPay = true }, shape = RoundedCornerShape(22.dp)) { Text("تسديد متعدد") }
                         Spacer(Modifier.width(6.dp))
                     }
@@ -172,7 +172,8 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                 ActionCard(if (d.manualId != null) "✍" else "📅", showDate(d.month),
                     "المتبقي ${money(d.left)}" + (if (d.paid > 0) " • مسدد ${money(d.paid)}" else "") + (if (d.note.isNotBlank()) " • ${d.note}" else ""),
                     button = "تسديد", danger = true) {
-                    if (!readOnly) { if (d.manualId != null) debtOpt = d else if (Me.can("pay")) payFor = d }
+                    // Paying follows the "pay" permission only; editing/adding debts stays owner-only.
+                    if (d.manualId != null && !readOnly) debtOpt = d else if (Me.can("pay")) payFor = d
                 }
             }
             if (settled.isNotEmpty()) {

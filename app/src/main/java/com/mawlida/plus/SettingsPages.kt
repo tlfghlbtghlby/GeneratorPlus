@@ -160,6 +160,8 @@ fun OtherSettingsPage(onBack: () -> Unit) {
     var guard by remember { mutableStateOf(LocalPrefs.guardOn(ctx)) }
     var autoPr by remember { mutableStateOf(LocalPrefs.autoPrint(ctx)) }
     var tpl by remember { mutableStateOf(LocalPrefs.template(ctx)) }
+    var waPay by remember { mutableStateOf(LocalPrefs.waAfterPay(ctx)) }
+    var payTpl by remember { mutableStateOf(LocalPrefs.payTemplate(ctx)) }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         PageTop("اعدادات اخرى", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -170,11 +172,16 @@ fun OtherSettingsPage(onBack: () -> Unit) {
             Text("رسالة الوتساب", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
             Text("استخدم {الاسم} و{المبلغ} و{الشهر} وسيتم استبدالها تلقائياً.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(tpl, { tpl = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), minLines = 3)
+            CheckCard("فتح رسالة وتساب جاهزة بعد كل تسديد", waPay) { waPay = it }
+            Text("رسالة ما بعد التسديد", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+            Text("استخدم {الاسم} و{المبلغ} و{الشهر} و{المتبقي}. تُفتح الرسالة جاهزة ولك أن تضغط إرسال.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(payTpl, { payTpl = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), minLines = 3)
         }
         Spacer(Modifier.height(8.dp))
         SaveButton {
             LocalPrefs.setAutoSync(ctx, auto); LocalPrefs.setWaOn(ctx, wa); LocalPrefs.setGuard(ctx, guard); LocalPrefs.setAutoPrint(ctx, autoPr)
-            LocalPrefs.setTemplate(ctx, tpl.ifBlank { LocalPrefs.DEFAULT_TEMPLATE }); onBack()
+            LocalPrefs.setTemplate(ctx, tpl.ifBlank { LocalPrefs.DEFAULT_TEMPLATE })
+            LocalPrefs.setWaAfterPay(ctx, waPay); LocalPrefs.setPayTemplate(ctx, payTpl.ifBlank { LocalPrefs.DEFAULT_PAY_TEMPLATE }); onBack()
         }
         Spacer(Modifier.height(12.dp))
     }

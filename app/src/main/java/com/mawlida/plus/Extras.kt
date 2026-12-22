@@ -64,6 +64,11 @@ object LocalPrefs {
     fun setAutoPrint(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_print", v).apply()
     fun waOn(c: Context) = sp(c).getBoolean("wa_on", true)
     fun setWaOn(c: Context, v: Boolean) = sp(c).edit().putBoolean("wa_on", v).apply()
+    const val DEFAULT_PAY_TEMPLATE = "السلام عليكم {الاسم}، استلمنا منك {المبلغ} عن شهر {الشهر}. المتبقي عليك {المتبقي}. شكراً لك."
+    fun waAfterPay(c: Context) = sp(c).getBoolean("wa_after_pay", false)
+    fun setWaAfterPay(c: Context, v: Boolean) = sp(c).edit().putBoolean("wa_after_pay", v).apply()
+    fun payTemplate(c: Context) = sp(c).getString("wa_pay_template", DEFAULT_PAY_TEMPLATE) ?: DEFAULT_PAY_TEMPLATE
+    fun setPayTemplate(c: Context, v: String) = sp(c).edit().putString("wa_pay_template", v).apply()
     /** Which lines the receipt prints (all on by default). */
     fun rf(c: Context, k: String) = sp(c).getBoolean("rf_$k", true)
     fun setRf(c: Context, k: String, v: Boolean) = sp(c).edit().putBoolean("rf_$k", v).apply()

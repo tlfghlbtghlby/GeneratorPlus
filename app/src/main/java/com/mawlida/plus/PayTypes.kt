@@ -94,4 +94,11 @@ suspend fun recordPayment(ctx: Context, dao: AppDao, b: Book, s: SubscriberE, mo
             qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
         android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
     }
+    // Optional ready-made WhatsApp message after each payment (the owner only has to press send).
+    if (cash > 0 && s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && LocalPrefs.waAfterPay(ctx) && Me.can("wa")) {
+        val rest = (b.debtTotal(s) - cash - waive).coerceAtLeast(0)
+        val msg = LocalPrefs.payTemplate(ctx).replace("{الاسم}", s.name).replace("{المبلغ}", money(cash))
+            .replace("{الشهر}", monthLabel(month)).replace("{المتبقي}", money(rest))
+        openLink(ctx, waLink(s.phone, msg))
+    }
 }
