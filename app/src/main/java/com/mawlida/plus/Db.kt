@@ -37,7 +37,8 @@ data class PaymentE(
     @PrimaryKey val id: String, val subscriberId: String, val amount: Long, val month: String,
     val note: String, val createdAt: Long, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
     @ColumnInfo(defaultValue = "0") val pushed: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val attempts: Int = 0
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
+    @ColumnInfo(defaultValue = "") val createdBy: String = ""
 )
 
 @Entity(tableName = "resources")
@@ -61,7 +62,10 @@ data class WalletE(
     @PrimaryKey val id: String, val kind: String, val amount: Long, val note: String,
     val createdAt: Long, val updatedAt: Long, val deletedAt: Long?, val dirty: Boolean,
     @ColumnInfo(defaultValue = "0") val pushed: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val attempts: Int = 0
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
+    /** "" manual deposit/withdraw; "start" marks when the wallet began following payments and expenses; "settle_full"/"settle_part" settlement with an accountant. */
+    @ColumnInfo(defaultValue = "") val type: String = "",
+    @ColumnInfo(defaultValue = "") val withAcc: String = ""
 )
 
 @Entity(tableName = "amp_prices")
@@ -234,7 +238,7 @@ interface AppDao {
 }
 
 
-@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class, OpsE::class, AmpPriceE::class, DebtE::class, BoardE::class, FuseE::class], version = 9, exportSchema = false)
+@Database(entities = [SubTypeE::class, SubscriberE::class, PaymentE::class, ResourceE::class, WalletE::class, OpsE::class, AmpPriceE::class, DebtE::class, BoardE::class, FuseE::class], version = 10, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -242,8 +246,15 @@ abstract class AppDb : RoomDatabase() {
         // One database file per account, so two accounts on one phone never mix data.
         fun open(ctx: Context, userId: String): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "gp_$userId.db")
-                .addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6, M6_7, M7_8, M8_9).build()
+                .addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6, M6_7, M7_8, M8_9, M9_10).build()
 
+        private val M9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `payments` ADD COLUMN `createdBy` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `wallet_entries` ADD COLUMN `type` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `wallet_entries` ADD COLUMN `withAcc` TEXT NOT NULL DEFAULT ''")
+            }
+        }
         private val M8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `subscribers` ADD COLUMN `isFree` INTEGER NOT NULL DEFAULT 0")

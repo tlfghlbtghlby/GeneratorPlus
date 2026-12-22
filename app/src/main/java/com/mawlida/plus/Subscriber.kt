@@ -242,7 +242,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
         PaymentDialog(s, d.left, onClose = { payFor = null }) { amount, note ->
             scope.launch {
                 val now = System.currentTimeMillis()
-                dao.put(PaymentE(UUID.randomUUID().toString(), s.id, amount, d.month.take(7), note, now, now, null, true))
+                dao.put(PaymentE(UUID.randomUUID().toString(), s.id, amount, d.month.take(7), note, now, now, null, true, createdBy = Me.id))
                 ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name}")
                 autoPrintReceipt(ctx, b, s, amount, d.month.take(7))
             }

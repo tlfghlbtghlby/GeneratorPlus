@@ -363,9 +363,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
-    var taking by remember { mutableStateOf<JSONObject?>(null) }
-    // Cash an accountant handed over is recorded in the wallet with a hidden marker "⟦acc:<id>⟧" in the note.
-    fun handed(id: String) = book.wallet.filter { it.deletedAt == null && it.note.contains("⟦acc:$id⟧") }.sumOf { it.amount }
+    fun handIn(id: String) = book.walletRows(Me.owner).filter { it.acc == id }.sumOf { it.signed }
     fun load() = scope.launch {
         try {
             val a = api.accountantLinks()
@@ -401,13 +399,12 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(o.optString("name"), fontWeight = FontWeight.Bold)
-                                val inHand = (totals[id] ?: 0L) - handed(id)
+                                val inHand = handIn(id)
                                 Text("المحصَّل: " + money(totals[id] ?: 0L) + if (on) "" else " • موقوف", fontSize = 12.sp)
-                                Text("بذمته: " + money(inHand.coerceAtLeast(0L)), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                Text("في محفظته: " + money(inHand), fontSize = 12.sp, fontWeight = FontWeight.Bold,
                                     color = if (inHand > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            if (((totals[id] ?: 0L) - handed(id)) > 0) TextButton({ taking = o }) { Text("استلام") }
-                            TextButton({
+                                            TextButton({
                                 scope.launch {
                                     try { api.setAccountantActive(id, !on); load() } catch (e: Exception) { msg = "تعذر التحديث" }
                                 }
@@ -418,29 +415,6 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
             }
         },
         confirmButton = { TextButton(onClose) { Text("إغلاق") } })
-    taking?.let { o ->
-        val id = o.getString("accountant_id")
-        val left = ((totals[id] ?: 0L) - handed(id)).coerceAtLeast(0L)
-        var amt by remember(id) { mutableStateOf(left.toString()) }
-        AlertDialog(onDismissRequest = { taking = null }, title = { Text("استلام من ${o.optString("name")}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("الذي بذمته الآن: ${money(left)}. المبلغ الذي تستلمه منه يُسجَّل في محفظتك ويُنقص من ذمته.", fontSize = 13.sp)
-                    OutlinedTextField(amt, { amt = it.filter { c -> c.isDigit() } }, singleLine = true, label = { Text("المبلغ المستلم") }, modifier = Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = { TextButton({
-                val v = amt.toLongOrNull() ?: 0L
-                if (v <= 0 || v > left) { msg = "المبلغ غير صحيح"; taking = null; return@TextButton }
-                scope.launch {
-                    val now = System.currentTimeMillis()
-                    dao.put(WalletE(java.util.UUID.randomUUID().toString(), "deposit", v, "استلام من المحاسب ${o.optString("name")} ⟦acc:$id⟧", now, now, null, true))
-                    ActLog.add(ctx, "استلام ${money(v)} من المحاسب ${o.optString("name")}")
-                    taking = null
-                }
-            }) { Text("تأكيد الاستلام") } },
-            dismissButton = { TextButton({ taking = null }) { Text("إلغاء") } })
-    }
 }
 
 @Composable

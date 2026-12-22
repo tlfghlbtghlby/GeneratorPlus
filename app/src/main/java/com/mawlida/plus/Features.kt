@@ -60,6 +60,9 @@ fun waLink(phone: String, text: String): String {
 /** Everything the screens need, worked out once per change. */
 data class DebtRow(val month: String, val due: Long, val paid: Long, val left: Long, val manualId: String? = null, val note: String = "")
 
+/** One line of the wallet log. signed: + adds to the wallet, − takes from it. acc: who it belongs to ("" = the manager). */
+data class WRow(val id: String, val type: String, val signed: Long, val title: String, val desc: String, val acc: String, val time: Long, val deletable: Boolean, val extra: String = "")
+
 class Book(
     val types: List<SubTypeE>, val subs: List<SubscriberE>, val pays: List<PaymentE>, val month: String,
     val res: List<ResourceE> = emptyList(), val wallet: List<WalletE> = emptyList(),
@@ -131,7 +134,30 @@ class Book(
     val totalAmps get() = paidAmps + giftAmps
     val totalExpenses get() = res.filter { it.month == month }.sumOf { it.amount }
     val net get() = totalPaid - totalExpenses
-    val walletBalance get() = wallet.sumOf { if (it.kind == "deposit") it.amount else -it.amount }
+    /** When the wallet started following payments and expenses automatically (earlier ones are not counted). */
+    val walletStart: Long get() = wallet.filter { it.type == "start" }.minOfOrNull { it.createdAt } ?: Long.MAX_VALUE
+    /** Every wallet movement, newest first: manual moves, payments (by who collected them), expenses and settlements. */
+    fun walletRows(owner: String): List<WRow> {
+        val st = walletStart
+        val out = ArrayList<WRow>()
+        val names = subs.associate { it.id to it.name }
+        wallet.filter { it.type != "start" }.forEach { w ->
+            when {
+                w.type.startsWith("settle") -> out.add(WRow(w.id, "settle", -w.amount, if (w.type == "settle_full") "تحاسب كامل" else "تحاسب جزئي", w.note, w.withAcc, w.createdAt, true))
+                w.kind == "deposit" -> out.add(WRow(w.id, "deposit", w.amount, "إيداع", w.note, "", w.createdAt, true))
+                else -> out.add(WRow(w.id, "withdraw", -w.amount, "سحب", w.note, "", w.createdAt, true))
+            }
+        }
+        pays.filter { it.deletedAt == null && it.createdAt >= st }.forEach { p ->
+            val acc = if (p.createdBy.isBlank() || p.createdBy == owner) "" else p.createdBy
+            out.add(WRow(p.id, "payment", p.amount, "تسديد", names[p.subscriberId] ?: "", acc, p.createdAt, false, p.month))
+        }
+        res.filter { it.deletedAt == null && it.createdAt >= st }.forEach { r ->
+            out.add(WRow(r.id, "expense", -r.amount, "مصروفات", r.note, "", r.createdAt, false, r.kind))
+        }
+        return out.sortedByDescending { it.time }
+    }
+    val walletBalance get() = walletRows("").sumOf { it.signed }
 }
 
 // ---------- shell with bottom navigation ----------
@@ -443,7 +469,7 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
         PaymentDialog(s, b.left(s), onClose = { paying = null }) { amount, note ->
             scope.launch {
                 val now = System.currentTimeMillis()
-                dao.put(PaymentE(newId(), s.id, amount, month, note, now, now, null, true)); ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name}")
+                dao.put(PaymentE(newId(), s.id, amount, month, note, now, now, null, true, createdBy = Me.id)); ActLog.add(ctx, "دفعة ${money(amount)} من ${s.name}")
                 autoPrintReceipt(ctx, b, s, amount, month)
             }
             paying = null
@@ -576,70 +602,6 @@ fun ResourcesSection(b: Book, month: String, onMonth: (String) -> Unit, dao: App
             dao.put(ResourceE(newId(), kind, amount, month, note, now, now, null, true)); ActLog.add(ctxR, "إضافة مصروف ${money(amount)}")
         }
         adding = false
-    }
-}
-
-@Composable
-fun WalletSection(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
-    val ctxR = androidx.compose.ui.platform.LocalContext.current
-    var dialog by remember { mutableStateOf<String?>(null) }
-    StatCard("رصيد المحفظة", money(b.walletBalance), Modifier.fillMaxWidth(), accent = true)
-    Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ dialog = "deposit" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("+ إيداع") }
-        OutlinedButton({ dialog = "withdraw" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("سحب") }
-    }
-    if (b.walletBalance > 0) {
-        var confirmZero by remember { mutableStateOf(false) }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton({ confirmZero = true }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("تصفير المحفظة") }
-        if (confirmZero) AlertDialog(onDismissRequest = { confirmZero = false }, title = { Text("تصفير المحفظة") },
-            text = { Text("سيُسحب كامل الرصيد (${money(b.walletBalance)}) وتصير المحفظة صفراً. الحركات السابقة تبقى في السجل.") },
-            confirmButton = { TextButton({
-                confirmZero = false
-                val amt = b.walletBalance
-                guard(ctxR, "تصفير المحفظة") {
-                    scope.launch {
-                        val now = System.currentTimeMillis()
-                        dao.put(WalletE(java.util.UUID.randomUUID().toString(), "withdraw", amt,
-                            "تصفير المحفظة " + java.text.SimpleDateFormat("yyyy/MM/dd", Locale.US).format(now), now, now, null, true))
-                    }
-                    ActLog.add(ctxR, "تصفير المحفظة " + money(amt))
-                }
-            }) { Text("تصفير") } },
-            dismissButton = { TextButton({ confirmZero = false }) { Text("إلغاء") } })
-    }
-    Spacer(Modifier.height(8.dp))
-    if (b.wallet.isEmpty()) Text("لا توجد حركات بعد", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(b.wallet, key = { it.id }) { w ->
-            val dep = w.kind == "deposit"
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text((if (dep) "إيداع " else "سحب ") + money(w.amount), fontWeight = FontWeight.Bold,
-                            color = if (dep) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                        Text(java.text.SimpleDateFormat("yyyy/MM/dd", Locale.US).format(w.createdAt) +
-                            if (w.note.isNotBlank()) " • ${w.note.replace(Regex("⟦acc:[^⟧]*⟧"), "").trim()}" else "", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton({ guard(ctxR, "حذف حركة محفظة") { scope.launch { dao.deleteWallet(w.id, System.currentTimeMillis()) }; ActLog.add(ctxR, "حذف حركة محفظة ${money(w.amount)}") } }) {
-                        Text("حذف", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-    }
-    dialog?.let { kind ->
-        AmountDialog(if (kind == "deposit") "إيداع في المحفظة" else "سحب من المحفظة", kinds = null, onClose = { dialog = null },
-            maxAmount = if (kind == "withdraw") b.walletBalance else null) { _, amount, note ->
-            scope.launch {
-                val now = System.currentTimeMillis()
-                dao.put(WalletE(newId(), kind, amount, note, now, now, null, true)); ActLog.add(ctxR, (if (kind == "deposit") "إيداع " else "سحب ") + money(amount))
-            }
-            dialog = null
-        }
     }
 }
 

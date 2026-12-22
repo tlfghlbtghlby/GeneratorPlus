@@ -43,14 +43,21 @@ data class RemoteSettings(
     val maintenance: Boolean = false
 )
 
+/** Process-wide identity of the signed-in login (used by the wallet to tell who collected a payment). */
+object Me { var id = ""; var owner = ""; var accountant = false; var api: Api? = null }
+
 class Api(ctx: Context) {
+    init { Me.api = this }
+    private fun syncMe() { Me.id = userId ?: ""; Me.accountant = dataOwner != null; Me.owner = dataOwner ?: userId ?: "" }
     private val http = OkHttpClient()
     private val prefs = ctx.getSharedPreferences("auth", Context.MODE_PRIVATE)
     private val json = "application/json".toMediaType()
     var token: String? = null
     var userId: String? = null
+        set(v) { field = v; syncMe() }
     /** Set while this login works as an accountant for another owner: the owner whose data is edited. */
     var dataOwner: String? = null
+        set(v) { field = v; syncMe() }
     var email: String = ""
 
     private suspend fun raw(

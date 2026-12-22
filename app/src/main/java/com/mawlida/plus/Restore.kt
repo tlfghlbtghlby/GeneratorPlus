@@ -200,7 +200,7 @@ fun backupJson(b: Book): String {
         .put("token", it.token).put("board", it.boardId).put("fuse", it.fuseId).put("fixed", it.fixedAmount).put("gift", it.giftAmps).put("free", it.isFree) }))
     j.put("pays", JSONArray(b.pays.map { JSONObject().put("id", it.id).put("sub", it.subscriberId)
         .put("amount", it.amount).put("month", it.month).put("note", it.note).put("c", it.createdAt) }))
-    j.put("res", JSONArray(b.res.map { JSONObject().put("id", it.id).put("kind", it.kind).put("amount", it.amount)
+    j.put("res", JSONArray(b.res.map { JSONObject().put("id", it.id).put("kind", it.kind).put("type", it.type).put("acc", it.withAcc).put("amount", it.amount)
         .put("month", it.month).put("note", it.note).put("c", it.createdAt) }))
     j.put("wal", JSONArray(b.wallet.map { JSONObject().put("id", it.id).put("kind", it.kind).put("amount", it.amount)
         .put("note", it.note).put("c", it.createdAt) }))
@@ -241,7 +241,7 @@ suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
     each("prices") { o -> prices.add(AmpPriceE(o.getString("id"), o.getString("type"), o.getString("date"), o.getLong("price"), now, null, true)) }
     each("pays") { o -> pays.add(PaymentE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
     each("res") { o -> res.add(ResourceE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
-    each("wal") { o -> wal.add(WalletE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.optString("note"), o.optLong("c", now), now, null, true)) }
+    each("wal") { o -> wal.add(WalletE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.optString("note"), o.optLong("c", now), now, null, true, type = o.optString("type"), withAcc = o.optString("acc"))) }
     each("debts") { o -> debts.add(DebtE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("date"), o.optString("note"), now, null, true)) }
     types.forEach { dao.put(it) }; boards.forEach { dao.put(it) }; fuses.forEach { dao.put(it) }; subs.forEach { dao.put(it) }
     prices.forEach { dao.put(it) }; pays.forEach { dao.put(it) }; res.forEach { dao.put(it) }; wal.forEach { dao.put(it) }; debts.forEach { dao.put(it) }
