@@ -71,7 +71,12 @@ class Book(
     fun priceAt(typeId: String, m: String): Long =
         prices.filter { it.typeId == typeId && it.month.startsWith(m) }.takeIf { it.isNotEmpty() }?.sumOf { it.price } ?: (price[typeId] ?: 0L)
     /** A subscriber with a fixed monthly amount pays it every month regardless of the pricing. */
-    fun dueIn(s: SubscriberE, m: String) = if (s.fixedAmount > 0) s.fixedAmount else s.amps.toLong() * priceAt(s.typeId, m)
+    fun fixedStart(s: SubscriberE): String {
+        val c = java.util.Calendar.getInstance().apply { timeInMillis = s.createdAt }
+        val k = monthKeyOf(s.createdAt)
+        return if (c.get(java.util.Calendar.DAY_OF_MONTH) == 1) k else shiftMonth(k, 1)
+    }
+    fun dueIn(s: SubscriberE, m: String) = if (s.fixedAmount > 0) (if (m >= fixedStart(s)) s.fixedAmount else 0L) else s.amps.toLong() * priceAt(s.typeId, m)
     fun paidIn(s: SubscriberE, m: String) = pays.filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
     /** Every pricing added for the subscriber's type is its own charge (dated), never merged; payments settle the oldest first. */
     private class Ch(val date: String, val amount: Long, val manualId: String? = null, val note: String = "")
@@ -83,7 +88,8 @@ class Book(
         val own = prices.filter { it.typeId == s.typeId && it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) }
         val list = ArrayList<Ch>()
         if (s.fixedAmount > 0) {
-            var m = start; var n = 0
+            // charged on the 1st of every month, starting from the first month-start on or after the subscription date
+            var m = fixedStart(s); var n = 0
             while (m <= end && n < 240) { list.add(Ch("$m-01", s.fixedAmount)); m = shiftMonth(m, 1); n++ }
         } else {
         own.forEach { list.add(Ch(full(it.month), s.amps.toLong() * it.price)) }
