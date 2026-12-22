@@ -58,7 +58,7 @@ fun SettingsTab(
         "design" -> { ReceiptDesignPage { page = "printer" }; return }
         "other" -> { OtherSettingsPage { page = "" }; return }
         "log" -> { LogPage { page = "" }; return }
-        "restore" -> { RestorePage(dao, scope) { page = "" }; return }
+        "restore" -> { RestorePage(book, dao, scope) { page = "" }; return }
         "license" -> { LicensePage(s, { page = "" }, onRefresh); return }
     }
     if (plans == "boards") { BoardsPage(book, dao, scope) { plans = "" }; return }
@@ -136,8 +136,7 @@ fun SettingsTab(
             Column(Modifier.padding(12.dp)) { SyncCard(sync) }
             if (!limited) {
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                SRow("💾", "إنشاء نسخة احتياطية واستعادة") { dlg = "backup" }
-                SRow("📥", "استعادة نسخة احتياطية من برنامج آخر") { page = "restore" }
+                SRow("💾", "النسخ الاحتياطي والاستعادة") { page = "restore" }
                 SRow("📜", "سجل الحركات", last = true) { page = "log" }
             }
         }

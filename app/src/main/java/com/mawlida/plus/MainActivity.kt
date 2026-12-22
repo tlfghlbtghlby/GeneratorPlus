@@ -84,6 +84,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == PICK_BACKUP_CODE && resultCode == RESULT_OK) data?.data?.let { FilePick.cb?.invoke(it) }
+        if (requestCode == SAVE_BACKUP_CODE && resultCode == RESULT_OK) data?.data?.let { FilePick.save?.invoke(it) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

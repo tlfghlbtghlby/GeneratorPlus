@@ -17,8 +17,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -27,12 +29,14 @@ import java.util.UUID
 import java.util.zip.GZIPInputStream
 
 /** Receives the file chosen from the system file picker (MainActivity forwards onActivityResult here). */
-object FilePick { var cb: ((Uri) -> Unit)? = null }
+object FilePick { var cb: ((Uri) -> Unit)? = null; var save: ((Uri) -> Unit)? = null }
 const val PICK_BACKUP_CODE = 7001
+const val SAVE_BACKUP_CODE = 7002
+const val BACKUP_EXT = "generatorplus"
 
 class ImportResult(val owner: String, val counts: List<Pair<String, Int>>, val notes: List<String>)
 
-/** Reads a «.moalidaty» backup (header + JSON info + gzip'd SQLite database) and merges everything into this app's data. */
+/** Reads a backup file from another program (header + JSON info + gzip'd SQLite database) and merges everything into this app's data. */
 object MoliImport {
     private fun uid(s: String?) = UUID.nameUUIDFromBytes(("moalida:" + s).toByteArray()).toString()
 
@@ -185,39 +189,142 @@ object MoliImport {
     }
 }
 
+
+fun backupJson(b: Book): String {
+    val j = JSONObject()
+    j.put("app", "GeneratorPlus"); j.put("v", 2)
+    j.put("types", JSONArray(b.types.map { JSONObject().put("id", it.id).put("name", it.name).put("price", it.ampPrice) }))
+    j.put("subs", JSONArray(b.subs.map { JSONObject().put("id", it.id).put("serial", it.serial).put("name", it.name)
+        .put("phone", it.phone).put("amps", it.amps).put("type", it.typeId).put("note", it.note).put("c", it.createdAt)
+        .put("token", it.token).put("board", it.boardId).put("fuse", it.fuseId) }))
+    j.put("pays", JSONArray(b.pays.map { JSONObject().put("id", it.id).put("sub", it.subscriberId)
+        .put("amount", it.amount).put("month", it.month).put("note", it.note).put("c", it.createdAt) }))
+    j.put("res", JSONArray(b.res.map { JSONObject().put("id", it.id).put("kind", it.kind).put("amount", it.amount)
+        .put("month", it.month).put("note", it.note).put("c", it.createdAt) }))
+    j.put("wal", JSONArray(b.wallet.map { JSONObject().put("id", it.id).put("kind", it.kind).put("amount", it.amount)
+        .put("note", it.note).put("c", it.createdAt) }))
+    j.put("boards", JSONArray(b.boards.map { JSONObject().put("id", it.id).put("name", it.name) }))
+    j.put("fuses", JSONArray(b.fuses.map { JSONObject().put("id", it.id).put("board", it.boardId).put("name", it.name) }))
+    j.put("prices", JSONArray(b.prices.map { JSONObject().put("id", it.id).put("type", it.typeId).put("date", it.month).put("price", it.price) }))
+    j.put("debts", JSONArray(b.manual.map { JSONObject().put("id", it.id).put("sub", it.subscriberId).put("amount", it.amount)
+        .put("date", it.date).put("note", it.note) }))
+    return j.toString()
+}
+
+/** Restores a backup made by this program; only items that are missing are added. */
+suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
+    val now = System.currentTimeMillis()
+    val ex = HashSet<String>(dao.existingIdsList())
+    dao.boards().first().forEach { ex.add(it.id) }
+    dao.fuses().first().forEach { ex.add(it.id) }
+    dao.ampPrices().first().forEach { ex.add(it.id) }
+    dao.manualDebts().first().forEach { ex.add(it.id) }
+    fun arr(k: String) = j.optJSONArray(k) ?: JSONArray()
+    fun each(k: String, f: (JSONObject) -> Unit): Int {
+        var n = 0
+        for (i in 0 until arr(k).length()) { val o = arr(k).getJSONObject(i); if (o.getString("id") !in ex) { f(o); n++ } }
+        return n
+    }
+    val out = ArrayList<Pair<String, Int>>()
+    // collect first (suspend calls cannot sit inside the non-suspend lambda)
+    val types = ArrayList<SubTypeE>(); val boards = ArrayList<BoardE>(); val fuses = ArrayList<FuseE>(); val subs = ArrayList<SubscriberE>()
+    val prices = ArrayList<AmpPriceE>(); val pays = ArrayList<PaymentE>(); val res = ArrayList<ResourceE>()
+    val wal = ArrayList<WalletE>(); val debts = ArrayList<DebtE>()
+    each("types") { o -> types.add(SubTypeE(o.getString("id"), o.getString("name"), o.optLong("price"), now, null, true)) }
+    each("boards") { o -> boards.add(BoardE(o.getString("id"), o.getString("name"), now, null, true)) }
+    each("fuses") { o -> fuses.add(FuseE(o.getString("id"), o.getString("board"), o.getString("name"), now, null, true)) }
+    each("subs") { o -> subs.add(SubscriberE(o.getString("id"), o.optInt("serial"), o.getString("name"), o.optString("phone"),
+        o.optInt("amps"), o.optString("type"), o.optString("note"), o.optLong("c", now), now, null, true,
+        token = o.optString("token"), boardId = o.optString("board"), fuseId = o.optString("fuse"))) }
+    each("prices") { o -> prices.add(AmpPriceE(o.getString("id"), o.getString("type"), o.getString("date"), o.getLong("price"), now, null, true)) }
+    each("pays") { o -> pays.add(PaymentE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
+    each("res") { o -> res.add(ResourceE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
+    each("wal") { o -> wal.add(WalletE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.optString("note"), o.optLong("c", now), now, null, true)) }
+    each("debts") { o -> debts.add(DebtE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("date"), o.optString("note"), now, null, true)) }
+    types.forEach { dao.put(it) }; boards.forEach { dao.put(it) }; fuses.forEach { dao.put(it) }; subs.forEach { dao.put(it) }
+    prices.forEach { dao.put(it) }; pays.forEach { dao.put(it) }; res.forEach { dao.put(it) }; wal.forEach { dao.put(it) }; debts.forEach { dao.put(it) }
+    out.add("الاشتراكات" to types.size); out.add("البوردات" to boards.size); out.add("الفيزات" to fuses.size)
+    out.add("المشتركون" to subs.size); out.add("التسعيرات" to prices.size); out.add("التسديدات" to pays.size)
+    out.add("المصاريف" to res.size); out.add("حركات المحفظة" to wal.size); out.add("الديون" to debts.size)
+    return out
+}
+
 @Composable
-fun RestorePage(dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) {
+fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) {
     val ctx = LocalContext.current
     BackHandler { onBack() }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<ImportResult?>(null) }
+    var info by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
+    val bookNow by rememberUpdatedState(book)
     DisposableEffect(Unit) {
         FilePick.cb = { uri ->
-            busy = true; err = ""; result = null
+            busy = true; err = ""; info = ""; result = null
             scope.launch {
-                try { result = MoliImport.import(ctx, uri, dao) } catch (e: Exception) { err = e.message ?: "تعذّرت الاستعادة" }
+                try {
+                    val head = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)?.use { it.readNBytes(4) } ?: ByteArray(0) }
+                    if (String(head, Charsets.ISO_8859_1) == "MOLI") result = MoliImport.import(ctx, uri, dao)
+                    else {
+                        val text = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: "" }
+                        val j = try { JSONObject(text.trim()) } catch (e: Exception) { throw Exception("هذا الملف ليس نسخة احتياطية صالحة") }
+                        if (!j.has("subs") && !j.has("types")) throw Exception("هذا الملف ليس نسخة احتياطية صالحة")
+                        val c = restoreOwn(dao, j)
+                        ActLog.add(ctx, "استعادة نسخة احتياطية")
+                        result = ImportResult("", c.filter { it.second > 0 }, if (c.all { it.second == 0 }) listOf("لا يوجد جديد للاستعادة، كل ما في الملف موجود عندك") else emptyList())
+                    }
+                } catch (e: Exception) { err = e.message ?: "تعذّرت الاستعادة" }
                 busy = false
             }
         }
-        onDispose { FilePick.cb = null }
+        FilePick.save = { uri ->
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(backupJson(bookNow).toByteArray(Charsets.UTF_8)) } }
+                    info = "تم حفظ النسخة الاحتياطية"; ActLog.add(ctx, "إنشاء نسخة احتياطية")
+                } catch (e: Exception) { err = "تعذّر حفظ الملف" }
+            }
+        }
+        onDispose { FilePick.cb = null; FilePick.save = null }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        PageTop("استعادة نسخة احتياطية", onBack)
+        PageTop("النسخ الاحتياطي", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("📥", fontSize = 34.sp)
-                    Text("استعادة من ملف نسخة احتياطية", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("اختر ملف النسخة (بامتداد moalidaty) من برنامج آخر وسيُضاف كل ما فيه دفعة واحدة: المشتركون والاشتراكات والبوردات والفيزات والتسعيرات والتسديدات والديون والمصاريف والمحفظة.",
+                    Text("💾", fontSize = 34.sp)
+                    Text("إنشاء نسخة احتياطية", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("يُحفظ كل شيء في ملف واحد بامتداد $BACKUP_EXT: المشتركون والاشتراكات والبوردات والفيزات والتسعيرات والتسديدات والديون والمصاريف والمحفظة.",
                         fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("بياناتك الحالية لا تُحذف. وإعادة استعادة نفس الملف لا تكرّر شيئاً.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button({
+                        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(java.util.Date())
+                        val i = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(android.content.Intent.CATEGORY_OPENABLE); type = "application/octet-stream"
+                            putExtra(android.content.Intent.EXTRA_TITLE, "GeneratorPlus_$stamp.$BACKUP_EXT")
+                        }
+                        (ctx as? android.app.Activity)?.startActivityForResult(i, SAVE_BACKUP_CODE)
+                    }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp)) { Text("حفظ نسخة احتياطية", fontWeight = FontWeight.Bold) }
+                }
+            }
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("📥", fontSize = 34.sp)
+                    Text("استعادة نسخة احتياطية", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("اختر ملف نسخة من هذا البرنامج، أو من برنامج مولدات آخر، وسيُضاف كل ما فيه دفعة واحدة.",
+                        fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("بياناتك الحالية لا تُحذف، وإعادة استعادة نفس الملف لا تكرّر شيئاً.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button({
+                        val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(android.content.Intent.CATEGORY_OPENABLE); type = "*/*" }
+                        (ctx as? android.app.Activity)?.startActivityForResult(i, PICK_BACKUP_CODE)
+                    }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp), enabled = !busy) { Text("اختيار ملف النسخة", fontWeight = FontWeight.Bold) }
                 }
             }
             if (busy) Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(28.dp)); Spacer(Modifier.width(12.dp)); Text("جارٍ الاستعادة...")
             }
+            if (info.isNotEmpty()) Text("✅ $info", fontWeight = FontWeight.Bold)
             if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
             result?.let { r ->
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
@@ -229,13 +336,7 @@ fun RestorePage(dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) {
                     }
                 }
             }
+            Spacer(Modifier.height(12.dp))
         }
-        Button({
-            val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(android.content.Intent.CATEGORY_OPENABLE); type = "*/*" }
-            (ctx as? android.app.Activity)?.startActivityForResult(i, PICK_BACKUP_CODE)
-        }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(28.dp), enabled = !busy) {
-            Text("اختيار ملف النسخة", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(12.dp))
     }
 }
