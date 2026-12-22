@@ -457,31 +457,71 @@ private fun kindLabel(k: String) = Kinds.firstOrNull { it.first == k }?.second ?
 
 @Composable
 fun FinanceTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
-    var section by remember { mutableStateOf(0) }
-    Screen2("المالية") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("المصروفات", "المحفظة", "التشغيل").forEachIndexed { i, t ->
-                if (section == i) Button({ section = i }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text(t) }
-                else OutlinedButton({ section = i }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text(t) }
+    var sel by remember { mutableStateOf<String?>(null) }
+    if (sel != null) {
+        androidx.activity.compose.BackHandler { sel = null }
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            TextButton({ sel = null }) { Text("→ رجوع إلى الموارد") }
+            if (sel == "ops") {
+                Text("التشغيل", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.height(8.dp))
+                OpsSection(dao, scope)
+            } else {
+                Text(kindLabel(sel!!), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.height(4.dp))
+                ResourcesSection(b, month, onMonth, dao, scope, only = sel)
             }
         }
+        return
+    }
+    val icons = mapOf("fuel" to "⛽", "maintenance" to "🔧", "expense" to "＄", "salary" to "👤", "other" to "⋮")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("الموارد", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        MonthBar(month, onMonth)
+        @Composable
+        fun ResCard(icon: String, title: String, sub: String, value: String, key: String) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(52.dp)) {
+                            Box(contentAlignment = Alignment.Center) { Text(icon, fontSize = 24.sp) }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Text(title, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Button({ sel = key }, shape = RoundedCornerShape(18.dp), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp)) {
+                            Text("التفاصيل", fontSize = 15.sp)
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(sub, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        if (value.isNotEmpty()) Text(value, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+        Kinds.forEach { (k, l) ->
+            ResCard(icons[k] ?: "•", l, "هذا الشهر", money(b.res.filter { it.month == month && it.kind == k }.sumOf { it.amount }), k)
+        }
+        Spacer(Modifier.height(4.dp))
+        ResCard("⚙️", "التشغيل", "خزان الوقود وساعات التشغيل والصيانة الدورية", "", "ops")
         Spacer(Modifier.height(8.dp))
-        when (section) { 0 -> ResourcesSection(b, month, onMonth, dao, scope); 1 -> WalletSection(b, dao, scope); else -> OpsSection(dao, scope) }
     }
 }
 
 @Composable
-fun ResourcesSection(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope) {
+fun ResourcesSection(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, only: String? = null) {
     val ctxR = androidx.compose.ui.platform.LocalContext.current
     var adding by remember { mutableStateOf(false) }
-    val list = b.res.filter { it.month == month }
+    val list = b.res.filter { it.month == month && (only == null || it.kind == only) }
     MonthBar(month, onMonth)
-    Text("إجمالي المصروفات: ${money(list.sumOf { it.amount })}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+    Text("إجمالي ${if (only == null) "المصروفات" else kindLabel(only)}: ${money(list.sumOf { it.amount })}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
     val byKind = Kinds.map { (k, l) -> l to list.filter { it.kind == k }.sumOf { it.amount } }.filter { it.second > 0 }
-    if (byKind.isNotEmpty()) Text(byKind.joinToString(" • ") { "${it.first}: ${money(it.second)}" }, fontSize = 12.sp,
+    if (only == null && byKind.isNotEmpty()) Text(byKind.joinToString(" • ") { "${it.first}: ${money(it.second)}" }, fontSize = 12.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(6.dp))
-    Button({ adding = true }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("+ إضافة مصروف") }
+    Button({ adding = true }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("+ إضافة") }
     Spacer(Modifier.height(8.dp))
     if (list.isEmpty()) Text("لا توجد مصروفات في هذا الشهر", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -500,7 +540,7 @@ fun ResourcesSection(b: Book, month: String, onMonth: (String) -> Unit, dao: App
             }
         }
     }
-    if (adding) AmountDialog("مصروف جديد", kinds = Kinds, onClose = { adding = false }) { kind, amount, note ->
+    if (adding) AmountDialog("إضافة جديدة", kinds = if (only == null) Kinds else Kinds.filter { it.first == only }, onClose = { adding = false }) { kind, amount, note ->
         scope.launch {
             val now = System.currentTimeMillis()
             dao.put(ResourceE(newId(), kind, amount, month, note, now, now, null, true)); ActLog.add(ctxR, "إضافة مصروف ${money(amount)}")
