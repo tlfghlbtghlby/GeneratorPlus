@@ -43,7 +43,7 @@ class SubView {
     fun reset() { sort = SubSort.SERIAL; desc = false; boards = emptySet(); states = emptySet() }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SubViewSheet(v: SubView, b: Book, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose) {

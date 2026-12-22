@@ -372,6 +372,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
     var askDel by remember { mutableStateOf("") }
     var codes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var askRot by remember { mutableStateOf("") }
+    var tick by remember { mutableStateOf(0) }
     fun fmt(c: String) = c.chunked(4).joinToString("-")
     fun copyCode(c: String) {
         (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("code", c))
@@ -421,6 +422,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                 }, Modifier.fillMaxWidth()) { Text("إضافة محاسب") }
                 if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 if (links.isNotEmpty()) Text("المحاسبون الحاليون", fontWeight = FontWeight.Bold)
+                tick.let { }
                 links.forEach { o ->
                     val id = o.getString("accountant_id")
                     val on = o.optBoolean("active", true)
@@ -447,8 +449,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                                     Text(label, Modifier.weight(1f), fontSize = 14.sp)
                                     Switch(pm.optBoolean(k, false), { v ->
                                         val np = JSONObject(pm.toString()).put(k, v)
-                                        o.put("perms", np)
-                                        links = links.toList()
+                                        o.put("perms", np); tick++
                                         scope.launch {
                                             try { api.setAccountantPerms(id, np); msg = "" } catch (e: Exception) { msg = "تعذر حفظ الصلاحية"; load() }
                                         }
@@ -462,7 +463,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                                     Checkbox(bd.id in sel, { v ->
                                         val ns = if (v) sel + bd.id else sel - bd.id
                                         val np = JSONObject(pm.toString()).put("boards", JSONArray(ns))
-                                        o.put("perms", np); links = links.toList()
+                                        o.put("perms", np); tick++
                                         scope.launch { try { api.setAccountantPerms(id, np); msg = "" } catch (e: Exception) { msg = "تعذر حفظ الصلاحية"; load() } }
                                     })
                                     Text(bd.name, fontSize = 14.sp)
