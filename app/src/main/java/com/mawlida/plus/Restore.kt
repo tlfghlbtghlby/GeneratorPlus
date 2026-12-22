@@ -68,11 +68,12 @@ object MoliImport {
         if (bytes.size < 100 || String(bytes, 0, 4, Charsets.ISO_8859_1) != "MOLI") throw Exception("هذا الملف ليس نسخة احتياطية صالحة")
         val bb = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         val metaLen = bb.getInt(8); val dataLen = bb.getInt(12)
-        var ms = 16
-        while (ms < bytes.size && bytes[ms] != '{'.code.toByte()) ms++
-        val meta = try { JSONObject(String(bytes, ms, metaLen, Charsets.UTF_8)) } catch (e: Exception) { JSONObject() }
-        val gs = ms + metaLen
-        if (gs + 2 > bytes.size || bytes[gs] != 0x1f.toByte() || bytes[gs + 1] != 0x8b.toByte()) throw Exception("بنية الملف غير مدعومة")
+        val ms = 96
+        val meta = try { JSONObject(String(bytes, ms, minOf(metaLen, bytes.size - ms), Charsets.UTF_8)) } catch (e: Exception) { JSONObject() }
+        fun isGz(i: Int) = i + 2 < bytes.size && bytes[i] == 0x1f.toByte() && bytes[i + 1] == 0x8b.toByte() && bytes[i + 2] == 0x08.toByte()
+        var gs = ms + metaLen
+        if (!isGz(gs)) { gs = -1; for (i in 16 until bytes.size - 3) if (isGz(i)) { gs = i; break } }
+        if (gs < 0) throw Exception("بنية الملف غير مدعومة")
         val dbBytes = GZIPInputStream(ByteArrayInputStream(bytes, gs, minOf(dataLen, bytes.size - gs))).use { it.readBytes() }
         val f = File(ctx.cacheDir, "import_${System.nanoTime()}.db")
         f.writeBytes(dbBytes)
