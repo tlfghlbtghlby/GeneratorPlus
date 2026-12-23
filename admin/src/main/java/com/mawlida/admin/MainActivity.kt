@@ -147,6 +147,7 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
     var menu by remember { mutableStateOf(false) }
     var showPassword by remember { mutableStateOf(false) }
     var showTheme by remember { mutableStateOf(false) }
+    var showChannel by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun reload() {
@@ -174,6 +175,7 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
                     TextButton({ menu = true }) { Text("⋮", fontSize = 26.sp, fontWeight = FontWeight.Bold) }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("إرسال إشعار") }, onClick = { menu = false; page = "send" })
+                        DropdownMenuItem(text = { Text("قناة التليكرام") }, onClick = { menu = false; showChannel = true })
                         DropdownMenuItem(text = { Text("الإعدادات") }, onClick = { menu = false; page = "settings" })
                         DropdownMenuItem(text = { Text("المظهر") }, onClick = { menu = false; showTheme = true })
                         DropdownMenuItem(text = { Text("تغيير كلمة المرور") }, onClick = { menu = false; showPassword = true })
@@ -191,6 +193,39 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
         }
     }
     if (showPassword) PasswordDialog(api, scope) { showPassword = false }
+    if (showChannel) {
+        var url by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            try { url = (api.config()["link_telegram"] as? String) ?: "" } catch (e: ApiException) { err = e.message ?: "حدث خطأ" }
+            busy = false
+        }
+        AlertDialog(
+            onDismissRequest = { showChannel = false },
+            title = { Text("قناة التليكرام") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("الرابط الذي يفتحه أصحاب المولدات من الإعدادات. اتركه فارغاً لإخفاء الزر.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(url, { url = it; err = "" }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
+                        label = { Text("رابط القناة") }, placeholder = { Text("https://t.me/...") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                    if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    val t = url.trim()
+                    if (t.isNotEmpty() && !Regex("^https://(t|telegram)\\.me/[A-Za-z0-9_+/-]{3,64}$").matches(t)) { err = "الرابط غير صحيح، مثال: https://t.me/اسم_القناة"; return@TextButton }
+                    scope.launch {
+                        busy = true
+                        try { api.setConfig("link_telegram", t); showChannel = false } catch (e: ApiException) { err = e.message ?: "حدث خطأ"; busy = false }
+                    }
+                }) { Text("حفظ") }
+            },
+            dismissButton = { TextButton({ showChannel = false }) { Text("إلغاء") } }
+        )
+    }
     if (showTheme) AlertDialog(
         onDismissRequest = { showTheme = false },
         title = { Text("المظهر") },
