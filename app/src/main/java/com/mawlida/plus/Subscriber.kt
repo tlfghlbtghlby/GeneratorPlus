@@ -186,10 +186,20 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                     }
                 }
             }
+            val gone = b.removedFor(s)
+            if (gone.isNotEmpty()) {
+                item { Spacer(Modifier.height(4.dp)); Text("تسعيرات محذوفة (${gone.size})", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+                items(gone, key = { "g" + it.month + it.due }) { d ->
+                    ActionCard("🗑", showDate(d.month), "المبلغ ${money(d.due)}", button = "محذوفة", struck = true, note = "تم حذفها من قبل المالك") { }
+                }
+            }
             item { Spacer(Modifier.height(4.dp)); Text("سجل التسديد", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
             if (myPays.isEmpty()) item { Text("لا توجد دفعات بعد", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            val goneMonths = b.removedMonths(s)
             items(myPays, key = { "p" + it.id }) { p ->
-                ActionCard(if (p.isWaive) "⊘" else "✓", (if (p.isWaive) "إعفاء " else "") + money(p.amount), showDate(p.month) + if (p.isWaive) " • " + p.note.removePrefix(WAIVE_MARK).trim() else "") { detail = p }
+                val dead = p.month.take(7) in goneMonths
+                ActionCard(if (p.isWaive) "⊘" else "✓", (if (p.isWaive) "إعفاء " else "") + money(p.amount), showDate(p.month) + if (p.isWaive) " • " + p.note.removePrefix(WAIVE_MARK).trim() else "",
+                    struck = dead, note = if (dead) "حُذفت تسعيرة هذا الشهر من قبل المالك، والمبلغ محسوب في رصيده" else "") { detail = p }
             }
         }
     }

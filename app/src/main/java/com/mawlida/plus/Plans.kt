@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
-fun ActionCard(icon: String, title: String, sub: String, button: String = "التفاصيل", danger: Boolean = false, onDetails: () -> Unit) {
+fun ActionCard(icon: String, title: String, sub: String, button: String = "التفاصيل", danger: Boolean = false, struck: Boolean = false, note: String = "", onDetails: () -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -32,8 +32,10 @@ fun ActionCard(icon: String, title: String, sub: String, button: String = "ال�
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val deco = if (struck) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, textDecoration = deco)
+                Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = deco)
+                if (note.isNotBlank()) Text(note, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
             }
             Button(onDetails, shape = RoundedCornerShape(18.dp), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp)) {
                 Text(button, fontSize = 15.sp)

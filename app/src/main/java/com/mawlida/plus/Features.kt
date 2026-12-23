@@ -67,7 +67,8 @@ class Book(
     val types: List<SubTypeE>, val subs: List<SubscriberE>, allPays: List<PaymentE>, val month: String,
     val res: List<ResourceE> = emptyList(), val wallet: List<WalletE> = emptyList(),
     val prices: List<AmpPriceE> = emptyList(), val manual: List<DebtE> = emptyList(),
-    val boards: List<BoardE> = emptyList(), val fuses: List<FuseE> = emptyList()
+    val boards: List<BoardE> = emptyList(), val fuses: List<FuseE> = emptyList(),
+    val removed: List<AmpPriceE> = emptyList()
 ) {
     /** Cash actually received; write-offs (مقطوع / مجاني) are kept apart and never counted as money. */
     val pays: List<PaymentE> = allPays.filter { !it.isWaive }
@@ -117,6 +118,19 @@ class Book(
             DebtRow(c.date, c.amount, p, c.amount - p, c.manualId, c.note)
         }
     }
+    /** Pricings the owner deleted that would have applied to this subscriber (shown struck through; what he already paid simply becomes balance). */
+    fun removedFor(s: SubscriberE): List<DebtRow> {
+        if (s.isFree || s.fixedAmount > 0) return emptyList()
+        val start = monthKeyOf(s.createdAt); val end = currentMonth()
+        val since = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(s.createdAt))
+        fun full(m: String) = if (m.length == 7) "$m-01" else m
+        return removed.filter { it.typeId == s.typeId && it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) }
+            .sortedBy { it.month }.map { DebtRow(full(it.month), s.amps.toLong() * it.price, 0, 0) }
+    }
+    /** Months whose only pricing was deleted, so payments recorded against them are shown struck through too. */
+    fun removedMonths(s: SubscriberE): Set<String> =
+        removed.filter { it.typeId == s.typeId && prices.none { p -> p.typeId == s.typeId && p.month.take(7) == it.month.take(7) } && (price[s.typeId] ?: 0L) <= 0 }
+            .map { it.month.take(7) }.toSet()
     fun debts(s: SubscriberE): List<DebtRow> = charges(s).filter { it.left > 0 }
     fun debtTotal(s: SubscriberE) = debts(s).sumOf { it.left }
     /** Money paid beyond everything that was due. */
@@ -198,9 +212,10 @@ fun OwnerShell(
     val manual by dao.manualDebts().collectAsState(initial = emptyList())
     val boards by dao.boards().collectAsState(initial = emptyList())
     val fuses by dao.fuses().collectAsState(initial = emptyList())
+    val removedAmps by dao.deletedAmps().collectAsState(initial = emptyList())
     var month by remember { mutableStateOf(currentMonth()) }
     var tab by remember { mutableStateOf(0) }
-    val book = remember(types, subs, pays, res, wallet, prices, manual, boards, fuses, month) { Book(types, subs, pays, month, res, wallet, prices, manual, boards, fuses) }
+    val book = remember(types, subs, pays, res, wallet, prices, manual, boards, fuses, removedAmps, month) { Book(types, subs, pays, month, res, wallet, prices, manual, boards, fuses, removedAmps) }
 
     val ops by dao.ops().collectAsState(initial = emptyList())
     val alerts = remember(ops) { if (limited) emptyList() else opsAlerts(ctx, ops) }
