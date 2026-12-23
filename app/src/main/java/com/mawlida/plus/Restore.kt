@@ -189,7 +189,43 @@ object MoliImport {
 
             val credits = rows(db, "SubscriberCredit").size
             if (credits > 0) notes.add("رصيد المشتركين ($credits حركة) يُحتسب تلقائياً من التسديدات في هذا البرنامج")
-            if (rows(db, "Accountant").isNotEmpty()) notes.add("حسابات المحاسبين لا تُستورد، أضفهم من «المحاسبون»")
+            val accRows = rows(db, "Accountant").filter { !it.b("isDeleted") && !it.b("isCanceled") }
+            if (accRows.isNotEmpty()) {
+                RestoreJob.stage("استيراد المحاسبين", 99)
+                var added = 0; var skipped = 0; var failed = 0
+                try {
+                    val api = Api(ctx)
+                    if (!api.restore()) throw Exception("no session")
+                    val existing = api.accountantLinks().let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+                    val allowed = ACC_PERMS.map { it.first }.toSet()
+                    accRows.forEach { r ->
+                        val name = listOf("name", "fullName", "username", "userName").firstNotNullOfOrNull { r.s(it) } ?: return@forEach
+                        val rawPhone = (listOf("phoneNumber", "phone", "mobile").firstNotNullOfOrNull { r.s(it) } ?: "").filter { c -> c.isDigit() }
+                        val phone = if (rawPhone.length == phoneLen(rawPhone)) rawPhone else ""
+                        if (existing.any { it.optString("name") == name && (phone.isEmpty() || it.optString("phone").trimStart('0') == phone.trimStart('0')) }) { skipped++; return@forEach }
+                        // permission columns are guessed from their names: every on/off column that is switched on
+                        val on = r.filter { (k, v) -> v is Number && v.toLong() == 1L && !k.lowercase().let { x -> x.contains("active") || x.contains("delete") || x.contains("cancel") } }.keys.map { it.lowercase() }
+                        fun has(vararg w: String) = on.any { k -> w.any { k.contains(it) } }
+                        val perms = HashSet<String>()
+                        if (has("invoice", "pay", "collect")) perms.add("pay")
+                        if (has("subscriber", "customer")) perms.add("editsub")
+                        if (has("rate", "price", "subscription")) perms.add("prices")
+                        if (has("expense", "resource")) perms.add("resources")
+                        if (has("report", "stat")) perms.add("stats")
+                        if (has("wallet")) perms.add("wallet")
+                        if (has("balance")) perms.add("balance")
+                        if (has("board", "phase")) perms.add("boardsmgr")
+                        val manager = has("admin", "manager")
+                        if (perms.isEmpty() && !manager) perms.add("pay")
+                        try { api.createAccountant(name, phone, "", manager, perms.intersect(allowed), emptyList()); added++ }
+                        catch (e: Exception) { failed++ }
+                    }
+                } catch (e: Exception) { failed = accRows.size - 0; added = 0; skipped = 0 }
+                if (added > 0) counts.add("المحاسبون" to added)
+                if (skipped > 0) notes.add("$skipped محاسب موجود عندك مسبقاً فتم تجاهله")
+                if (failed > 0) notes.add("تعذّر استيراد $failed محاسب (يلزم اتصال بالإنترنت وحساب مالك مسجَّل). أعد الاستيراد لاحقاً أو أضفهم من «المحاسبون»")
+                if (added > 0) notes.add("المحاسبون المستوردون لا تُنقل كلمات مرورهم. أعطِ كل واحد رمزه أو عيّن له كلمة مرور من «المحاسبون»، وراجع صلاحياتهم لأنها حُدِّدت تقريباً من النسخة")
+            }
             ActLog.add(ctx, "استعادة نسخة احتياطية (${subs.size} مشترك)")
             ImportResult(meta.optString("moalida_name", ""), counts, notes)
         } finally { db.close(); f.delete() }
