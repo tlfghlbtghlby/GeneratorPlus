@@ -196,7 +196,7 @@ fun OwnerShell(
     LaunchedEffect(api.userId) {
         var first = true
         while (true) {
-            try { api.pingDevice(first) } catch (e: Exception) { }
+            try { if (api.pingDevice(first)) { onLogout(); return@LaunchedEffect } } catch (e: Exception) { }
             first = false
             kotlinx.coroutines.delay(60_000)
         }

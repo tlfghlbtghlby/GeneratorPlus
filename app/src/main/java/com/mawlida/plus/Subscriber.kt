@@ -302,7 +302,6 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     }
 }
 
-@Composable
 /** Iraqi mobile numbers: 11 digits when they start with 0, otherwise 10 digits. */
 fun phoneLen(p: String) = if (p.startsWith("0")) 11 else 10
 const val PHONE_RULE = "رقم الهاتف يجب أن يكون 11 رقماً إذا بدأ بصفر، أو 10 أرقام إذا لم يبدأ بصفر"

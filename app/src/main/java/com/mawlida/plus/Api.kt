@@ -296,12 +296,16 @@ class Api(private val appCtx: Context) {
         accAdmin(JSONObject().put("action", "rotate").put("acc", id).put("logout_all", logoutAll)).getString("code")
     suspend fun logoutAccountant(id: String) { accAdmin(JSONObject().put("action", "logout").put("acc", id)) }
     suspend fun mySessions(): JSONObject = JSONObject(call("POST", rest("rpc/my_sessions"), "{}"))
-    private fun deviceId(): String = prefs.getString("device_id", null) ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("device_id", it).apply() }
-    suspend fun pingDevice(launch: Boolean) {
+    fun deviceId(): String = prefs.getString("device_id", null) ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("device_id", it).apply() }
+    /** Returns true when the owner cancelled this device's session: the caller must sign out. */
+    suspend fun pingDevice(launch: Boolean): Boolean {
         val ver = try { appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
         val name = (android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + android.os.Build.MODEL).trim()
-        call("POST", rest("rpc/ping_device"), JSONObject().put("p_device", deviceId()).put("p_name", name)
-            .put("p_version", ver).put("p_launch", launch).toString())
+        return call("POST", rest("rpc/ping_device"), JSONObject().put("p_device", deviceId()).put("p_name", name)
+            .put("p_version", ver).put("p_launch", launch).toString()).trim() == "true"
+    }
+    suspend fun revokeDevice(user: String, device: String) {
+        call("POST", rest("rpc/revoke_device"), JSONObject().put("p_user", user).put("p_device", device).toString())
     }
     suspend fun accountantLinks(): JSONArray = JSONArray(call("GET", rest("accountant_links?select=*&order=created_at.desc")))
     suspend fun setAccountantActive(id: String, active: Boolean) {
