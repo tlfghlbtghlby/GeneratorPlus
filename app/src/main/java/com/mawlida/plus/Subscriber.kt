@@ -90,6 +90,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     var addDebt by remember { mutableStateOf(false) }
     var multiPay by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<PaymentE?>(null) }
+    var showGone by remember { mutableStateOf(false) }
     if (editing) { SubscriberFormPage(s, b, dao, scope, { editing = false }, { onBack() }); return }
     BackHandler { onBack() }
     val allCharges = b.charges(s)
@@ -188,8 +189,12 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             }
             val gone = b.removedFor(s)
             if (gone.isNotEmpty()) {
-                item { Spacer(Modifier.height(4.dp)); Text("تسعيرات محذوفة (${gone.size})", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
-                items(gone, key = { "g" + it.month + it.due }) { d ->
+                item {
+                    OutlinedButton({ showGone = !showGone }, Modifier.fillMaxWidth()) {
+                        Text((if (showGone) "إخفاء" else "عرض") + " التسعيرات المحذوفة (${gone.size})")
+                    }
+                }
+                if (showGone) items(gone, key = { "g" + it.month + it.due }) { d ->
                     ActionCard("🗑", showDate(d.month), "المبلغ ${money(d.due)}", button = "محذوفة", struck = true, note = "تم حذفها من قبل المالك") { }
                 }
             }

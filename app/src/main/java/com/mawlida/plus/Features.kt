@@ -47,7 +47,7 @@ fun shiftMonth(key: String, delta: Int): String {
 private val MonthNames = listOf("كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران",
     "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول")
 
-fun monthLabel(key: String): String = MonthNames[key.substring(5, 7).toInt() - 1] + " " + key.substring(0, 4)
+fun monthLabel(key: String): String = key.substring(5, 7).toInt().toString() + "/" + key.substring(0, 4)
 
 private fun newId() = UUID.randomUUID().toString()
 
