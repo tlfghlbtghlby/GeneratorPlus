@@ -56,7 +56,7 @@ fun PaymentDialog(s: SubscriberE, left: Long, onClose: () -> Unit, typeName: Str
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(print, { print = it }); Text("طباعة الوصل تلقائياً بعد التسديد", fontSize = 15.sp)
                 }
-                OutlinedButton({ custom = true }, Modifier.fillMaxWidth().height(54.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)) {
+                if (!Me.accountant || Me.can("paycustom")) OutlinedButton({ custom = true }, Modifier.fillMaxWidth().height(54.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)) {
                     Text("تسديد مخصص", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
                 Button({ if (left > 0) onSave(left, "", PayKind.PARTIAL, print) else err = "لا يوجد مبلغ مطلوب" },
@@ -64,7 +64,7 @@ fun PaymentDialog(s: SubscriberE, left: Long, onClose: () -> Unit, typeName: Str
                     Text("تسديد ${money(left)}", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
             } else {
-                if (!Me.accountant) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!Me.accountant || Me.can("paycustom")) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PayKind.values().forEach { k ->
                         FilterChip(kind == k, { kind = k; err = ""; if (k == PayKind.FREE) amount = "" else if (amount.isBlank() && left > 0) amount = left.toString() },
                             label = { Text(k.label, fontSize = 12.sp) })

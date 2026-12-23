@@ -102,7 +102,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
 
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         PageTop("معلومات المشترك", onBack, actions = {
-            if (!readOnly) TextButton({ editing = true }) { Text("✏️", fontSize = 21.sp) }
+            if (!readOnly || Me.can("editsub")) TextButton({ editing = true }) { Text("✏️", fontSize = 21.sp) }
             if (link.isNotEmpty()) TextButton({ qr = true }) { Text("▦", fontSize = 24.sp) }
         })
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -271,7 +271,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
         val who = if (p.createdBy.isBlank() || p.createdBy == Me.owner) "المالك" else "محاسب"
         val text = if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة بلس", s.name, money(p.amount), monthLabel(p.month),
             serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s))
-        ReceiptSheet(p, s, b.typeName(s), b.priceAt(s.typeId, p.month), due, who, canCancel = !readOnly || Me.can("pay"),
+        ReceiptSheet(p, s, b.typeName(s), b.priceAt(s.typeId, p.month), due, who, canCancel = !readOnly,
             onCancel = {
                 guard(ctx, "إلغاء وصل") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "إلغاء وصل ${money(p.amount)}") }
                 detail = null
@@ -384,7 +384,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
             FormField(note, { note = it }, "الملاحظات", "📝", max = 200, lines = 3)
             if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-            if (cur != null) TextButton({
+            if (cur != null && !Me.accountant) TextButton({
                 guard(ctx, "حذف مشترك") { scope.launch { dao.deleteSubscriber(cur.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف مشترك: ${cur.name}"); onDeleted() }
             }, Modifier.fillMaxWidth()) { Text("حذف المشترك", color = MaterialTheme.colorScheme.error) }
             Spacer(Modifier.height(8.dp))

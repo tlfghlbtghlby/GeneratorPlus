@@ -57,6 +57,8 @@ object Me {
 
 val ACC_PERMS = listOf(
     "pay" to "تسجيل التسديدات",
+    "paycustom" to "التسديد المخصص (جزئي / مقطوع / مجاني)",
+    "editsub" to "تعديل معلومات المشترك",
     "wallet" to "رؤية المحفظة",
     "stats" to "رؤية الإحصائيات",
     "phones" to "رؤية أرقام هواتف المشتركين",
