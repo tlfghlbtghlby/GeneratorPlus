@@ -254,6 +254,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
         password.length < 8 -> "كلمة المرور يجب أن تكون 8 أحرف أو أكثر"
         register && ownerName.isBlank() -> "اكتب اسمك"
         register && phone.isBlank() -> "اكتب رقم هاتفك"
+        register && !phone.startsWith("+") && phone.length != phoneLen(phone) -> PHONE_RULE
         register && !acc && generatorName.isBlank() -> "اكتب اسم المولدة"
         register && !acc && governorate.isBlank() -> "اختر المحافظة"
         else -> null

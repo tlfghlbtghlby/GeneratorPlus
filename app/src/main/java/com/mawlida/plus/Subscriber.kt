@@ -303,12 +303,18 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
 }
 
 @Composable
+/** Iraqi mobile numbers: 11 digits when they start with 0, otherwise 10 digits. */
+fun phoneLen(p: String) = if (p.startsWith("0")) 11 else 10
+const val PHONE_RULE = "رقم الهاتف يجب أن يكون 11 رقماً إذا بدأ بصفر، أو 10 أرقام إذا لم يبدأ بصفر"
+
+@Composable
 private fun FormField(value: String, onChange: (String) -> Unit, label: String, icon: String, number: Boolean = false,
-                      max: Int = 100, lines: Int = 1, counter: Boolean = false) {
-    OutlinedTextField(value, { onChange(if (number) it.filter { c -> c.isDigit() }.take(max) else it.take(max)) },
+                      max: Int = 100, lines: Int = 1, counter: Boolean = false, phone: Boolean = false) {
+    val lim = if (phone) phoneLen(value) else max
+    OutlinedTextField(value, { onChange(if (phone) it.filter { c -> c.isDigit() }.let { d -> d.take(phoneLen(d)) } else if (number) it.filter { c -> c.isDigit() }.take(max) else it.take(max)) },
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), label = { Text(label) },
         leadingIcon = { Text(icon, fontSize = 20.sp) }, singleLine = lines == 1, minLines = lines,
-        supportingText = if (counter) ({ Text("${value.length}/$max") }) else null,
+        supportingText = if (counter) ({ Text("${value.length}/$lim") }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text))
 }
 
@@ -394,7 +400,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                     Text("▾")
                 }
             }
-            FormField(phone, { phone = it }, "رقم الهاتف", "📞", number = true, max = 11, counter = true)
+            FormField(phone, { phone = it }, "رقم الهاتف", "📞", number = true, max = 11, counter = true, phone = true)
             Text("تاريخ الاشتراك", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 4.dp))
             DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
             FormField(note, { note = it }, "الملاحظات", "📝", max = 200, lines = 3)
@@ -411,6 +417,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             val fx = fixed.toLongOrNull() ?: 0L
             when {
                 name.isBlank() -> err = "اكتب اسم المشترك"
+                phone.isNotBlank() && phone.length != phoneLen(phone) -> err = PHONE_RULE
                 a <= 0 && g <= 0 && fx <= 0 -> err = "اكتب عدد الامبيرات"
                 typeId.isEmpty() -> err = "اختر الاشتراك (أضف اشتراكاً من الإعدادات أولاً)"
                 else -> {
