@@ -259,42 +259,31 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     }
 
     payFor?.let { d ->
-        PaymentDialog(s, d.left, onClose = { payFor = null }) { amount, note, kind, print ->
-            scope.launch { recordPayment(ctx, dao, b, s, d.month.take(7), d.left, amount, note, kind, print) }
+        PaymentDialog(s, d.left, onClose = { payFor = null }, typeName = b.typeName(s), month = d.month.take(7), ampPrice = b.priceAt(s.typeId, d.month.take(7))) { amount, note, kind, print ->
+            scope.launch { detail = recordPayment(ctx, dao, b, s, d.month.take(7), d.left, amount, note, kind, print) }
             payFor = null
         }
     }
 
     detail?.let { p ->
-        AlertDialog(onDismissRequest = { detail = null },
-            title = { Text("تفاصيل الدفعة") },
-            text = {
-                Column {
-                    InfoRow("💵", "المبلغ", money(p.amount)); InfoRow("📅", "الشهر", showDate(p.month))
-                    InfoRow("🕒", "التاريخ", java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US).format(java.util.Date(p.createdAt)))
-                    if (p.note.isNotBlank()) InfoRow("📝", "ملاحظة", p.note)
+        val grp = myPays.filter { it.createdAt == p.createdAt && it.subscriberId == p.subscriberId }
+        val due = allCharges.firstOrNull { it.month.take(7) == p.month.take(7) && it.manualId == null }?.due ?: 0L
+        val who = if (p.createdBy.isBlank() || p.createdBy == Me.owner) "المالك" else "محاسب"
+        val text = if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة بلس", s.name, money(p.amount), monthLabel(p.month),
+            serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s))
+        ReceiptSheet(p, s, b.typeName(s), b.priceAt(s.typeId, p.month), due, who, canCancel = !readOnly || Me.can("pay"),
+            onCancel = {
+                guard(ctx, "إلغاء وصل") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "إلغاء وصل ${money(p.amount)}") }
+                detail = null
+            },
+            onPrint = {
+                scope.launch {
+                    val r = printText(ctx, text, qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+                    android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
-            confirmButton = {
-                TextButton({
-                    scope.launch {
-                        val grp = myPays.filter { it.createdAt == p.createdAt && it.subscriberId == p.subscriberId }
-                        val r = printText(ctx, if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة بلس", s.name, money(p.amount), monthLabel(p.month),
-                            serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s)),
-                            qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
-                        android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }) { Text("طباعة") }
-            },
-            dismissButton = {
-                Row {
-                    if (!readOnly) TextButton({
-                        guard(ctx, "حذف دفعة") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دفعة ${money(p.amount)}") }
-                        detail = null
-                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
-                    TextButton({ detail = null }) { Text("إغلاق") }
-                }
-            })
+            onShare = { shareText(ctx, text) },
+            onClose = { detail = null })
     }
 }
 

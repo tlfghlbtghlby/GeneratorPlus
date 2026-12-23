@@ -507,7 +507,7 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
     }
 
     paying?.let { s ->
-        PaymentDialog(s, b.left(s), onClose = { paying = null }) { amount, note, kind, print ->
+        PaymentDialog(s, b.left(s), onClose = { paying = null }, typeName = b.typeName(s), month = month, ampPrice = b.priceAt(s.typeId, month)) { amount, note, kind, print ->
             scope.launch { recordPayment(ctx, dao, b, s, month, b.left(s), amount, note, kind, print) }
             paying = null
         }
