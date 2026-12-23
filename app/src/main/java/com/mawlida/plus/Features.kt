@@ -219,7 +219,10 @@ fun OwnerShell(
     val dao = db.dao()
     val scope = rememberCoroutineScope()
     LaunchedEffect(api.userId, limited) {
-        if (!limited && api.userId != null) { AutoBackup.setOwner(ctx, api.userId!!); AutoBackup.schedule(ctx) }
+        if (!limited && api.userId != null) {
+            AutoBackup.setOwner(ctx, api.userId!!); AutoBackup.schedule(ctx)
+            try { OldPay.setMonths(ctx, api.myRetention().months) } catch (e: Exception) { }
+        }
     }
     LaunchedEffect(db) {
         try {
@@ -526,6 +529,7 @@ fun SubscriberDialog(
 
 @Composable
 fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, canDelete: Boolean = true) {
+    var adjusting by remember { mutableStateOf<PaymentE?>(null) }
     val ctx = LocalContext.current
     var paying by remember { mutableStateOf<SubscriberE?>(null) }
     val unpaid = b.active.filter { b.left(it) > 0 }.sortedByDescending { b.left(it) }
@@ -567,7 +571,11 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
                                 ampPrice = byId[p.subscriberId]?.let { b.priceAt(it.typeId, month) } ?: 0L,
                                 debt = byId[p.subscriberId]?.let { b.debtTotal(it) } ?: -1L, sub = byId[p.subscriberId], book = b), qr = byId[p.subscriberId]?.token?.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
                             android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show() } }) { Text("طباعة") }
-                        if (canDelete) TextButton({ guard(ctx, "حذف دفعة") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دفعة ${money(p.amount)}") } }) {
+                        if (OldPay.locked(ctx, p)) {
+                            val sub = byId[p.subscriberId]
+                            if (!Me.accountant && sub != null) TextButton({ adjusting = p }) { Text("تعديل") }
+                            else Text("مقفلة", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(end = 10.dp))
+                        } else if (canDelete) TextButton({ guard(ctx, "حذف دفعة") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دفعة ${money(p.amount)}") } }) {
                             Text("حذف", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -576,6 +584,7 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
         }
     }
 
+    adjusting?.let { p -> byId[p.subscriberId]?.let { sub -> AdjustPayDialog(p, sub, dao, scope) { adjusting = null } } }
     paying?.let { s ->
         PaymentDialog(s, b.left(s), onClose = { paying = null }, typeName = b.typeName(s), month = month, ampPrice = b.priceAt(s.typeId, month)) { amount, note, kind, print ->
             scope.launch { recordPayment(ctx, dao, b, s, month, b.left(s), amount, note, kind, print) }

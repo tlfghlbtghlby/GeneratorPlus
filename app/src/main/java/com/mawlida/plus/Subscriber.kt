@@ -90,6 +90,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     var addDebt by remember { mutableStateOf(false) }
     var multiPay by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<PaymentE?>(null) }
+    var adjust by remember { mutableStateOf<PaymentE?>(null) }
     var showGone by remember { mutableStateOf(false) }
     if (editing) { SubscriberFormPage(s, b, dao, scope, { editing = false }, { onBack() }); return }
     BackHandler { onBack() }
@@ -299,8 +300,11 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                 }
             },
             onShare = { if (s.phone.isNotBlank()) openLink(ctx, waLink(s.phone, text)) else shareText(ctx, text) },
-            onClose = { detail = null })
+            onClose = { detail = null },
+            locked = OldPay.locked(ctx, p),
+            onAdjust = if (!readOnly && !Me.accountant) ({ adjust = p; detail = null }) else null)
     }
+    adjust?.let { p -> AdjustPayDialog(p, s, dao, scope) { adjust = null } }
 }
 
 /** Iraqi mobile numbers: 11 digits when they start with 0, otherwise 10 digits. */

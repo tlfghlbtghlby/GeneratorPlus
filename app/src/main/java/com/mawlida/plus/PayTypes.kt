@@ -107,7 +107,8 @@ fun PaymentDialog(s: SubscriberE, left: Long, onClose: () -> Unit, typeName: Str
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReceiptSheet(p: PaymentE, s: SubscriberE, typeName: String, ampPrice: Long, due: Long, who: String, canCancel: Boolean,
-                 onCancel: () -> Unit, onPrint: () -> Unit, onShare: () -> Unit, onClose: () -> Unit) {
+                 onCancel: () -> Unit, onPrint: () -> Unit, onShare: () -> Unit, onClose: () -> Unit,
+                 locked: Boolean = false, onAdjust: (() -> Unit)? = null) {
     val isWaive = p.note.startsWith(WAIVE_MARK)
     val date = java.text.SimpleDateFormat("yyyy/MM/dd - hh:mm a", java.util.Locale("ar")).format(java.util.Date(p.createdAt))
     val kindText = when {
@@ -136,7 +137,13 @@ fun ReceiptSheet(p: PaymentE, s: SubscriberE, typeName: String, ampPrice: Long, 
             if (who.isNotBlank()) SheetRow("سدد بواسطة", who)
             if (p.note.isNotBlank() && !isWaive) SheetRow("ملاحظة", p.note)
             Spacer(Modifier.height(8.dp))
-            if (canCancel) OutlinedButton(onCancel, Modifier.fillMaxWidth().height(54.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            if (locked) {
+                Text(OldPay.LOCK_TEXT, color = MaterialTheme.colorScheme.secondary)
+                if (onAdjust != null) OutlinedButton(onAdjust, Modifier.fillMaxWidth().height(54.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)) {
+                    Text("دفعة تعديل", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                } else Text("لتصحيحها راجع صاحب المولدة.", color = MaterialTheme.colorScheme.secondary)
+            }
+            if (canCancel && !locked) OutlinedButton(onCancel, Modifier.fillMaxWidth().height(54.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                 Text("إلغاء الوصل", fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
