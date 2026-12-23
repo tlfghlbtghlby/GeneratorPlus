@@ -377,6 +377,29 @@ class Api(private val appCtx: Context) {
         prefs.edit().clear().apply()
     }
 
+    // ----- backup to the owner's Telegram, and how long old data stays online -----
+    class TgStatus(val available: Boolean, val username: String, val linked: Boolean)
+    suspend fun tgStatus(): TgStatus {
+        val r = JSONObject(call("POST", "$SUPABASE_URL/functions/v1/tg-link", JSONObject().put("action", "status").toString()))
+        return TgStatus(r.optBoolean("available"), r.optString("username"), r.optBoolean("linked"))
+    }
+    suspend fun tgLinkUrl(): String =
+        JSONObject(call("POST", "$SUPABASE_URL/functions/v1/tg-link", JSONObject().put("action", "code").toString())).getString("link")
+    suspend fun tgUnlink() { call("POST", "$SUPABASE_URL/functions/v1/tg-link", JSONObject().put("action", "unlink").toString()) }
+
+    class Retention(val months: Int, val pending: Int)
+    suspend fun myRetention(): Retention {
+        val r = JSONObject(call("POST", rest("rpc/my_retention"), "{}"))
+        return Retention(r.optInt("months", 6), if (r.isNull("pending")) 0 else r.optInt("pending"))
+    }
+    suspend fun requestRetention(months: Int) { call("POST", rest("rpc/request_retention"), JSONObject().put("p_months", months).toString()) }
+
+    /** Rows the server removed for good (bin items older than 15 days): tbl, id, purged_at. */
+    suspend fun purgedSince(since: String?, offset: Int): JSONArray {
+        val f = if (since == null) "" else "&purged_at=gte." + java.net.URLEncoder.encode(since, "UTF-8")
+        return JSONArray(call("GET", rest("purge_log?select=tbl,row_id,purged_at$f&order=purged_at.asc,row_id.asc&limit=1000&offset=$offset")))
+    }
+
     private fun rest(p: String) = "$SUPABASE_URL/rest/v1/$p"
 
     private fun parseTime(s: String): Long {

@@ -233,4 +233,26 @@ class Api(ctx: Context) {
         val r = JSONObject(call("POST", "$SUPABASE_URL/functions/v1/send-notification", o.toString()))
         return SendResult(r.optString("push"), r.optInt("sent"), r.optInt("failed"))
     }
+
+    // ----- telegram backup bot -----
+    data class BotStatus(val connected: Boolean, val username: String, val linkedOwners: Int)
+    suspend fun botStatus(): BotStatus {
+        val r = JSONObject(call("POST", "$SUPABASE_URL/functions/v1/tg-admin", JSONObject().put("action", "status").toString()))
+        return BotStatus(r.optBoolean("connected"), r.optString("username"), r.optInt("linked_owners"))
+    }
+    suspend fun botSetToken(token: String): String {
+        val r = JSONObject(call("POST", "$SUPABASE_URL/functions/v1/tg-admin", JSONObject().put("action", "set_token").put("token", token).toString()))
+        return r.optString("username")
+    }
+    suspend fun botRemove() { call("POST", "$SUPABASE_URL/functions/v1/tg-admin", JSONObject().put("action", "remove").toString()) }
+
+    // ----- retention requests -----
+    data class RetentionReq(val ownerId: String, val months: Int, val pending: Int)
+    suspend fun retentionRequests(): List<RetentionReq> {
+        val a = JSONArray(call("POST", rest("rpc/admin_retention_requests"), "{}"))
+        return (0 until a.length()).map { val o = a.getJSONObject(it); RetentionReq(o.getString("owner_id"), o.getInt("months"), o.getInt("pending")) }
+    }
+    suspend fun decideRetention(ownerId: String, approve: Boolean) {
+        call("POST", rest("rpc/admin_decide_retention"), JSONObject().put("p_owner", ownerId).put("p_approve", approve).toString())
+    }
 }

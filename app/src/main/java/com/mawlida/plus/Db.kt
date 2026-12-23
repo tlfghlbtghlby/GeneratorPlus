@@ -108,7 +108,12 @@ interface AppDao {
     @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteFuse(id: String, t: Long)
     @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE boardId=:b AND deletedAt IS NULL") suspend fun deleteFusesOf(b: String, t: Long)
     // ---- recycle bin: boards, fuses, debts, subscription types, pricings ----
-    /** Erases bin items that were deleted more than 30 days ago and already reached the server. */
+    @Query("DELETE FROM boards WHERE id=:id AND dirty=0") suspend fun dropBoard(id: String)
+    @Query("DELETE FROM fuses WHERE id=:id AND dirty=0") suspend fun dropFuse(id: String)
+    @Query("DELETE FROM manual_debts WHERE id=:id AND dirty=0") suspend fun dropDebt(id: String)
+    @Query("DELETE FROM sub_types WHERE id=:id AND dirty=0") suspend fun dropType(id: String)
+    @Query("DELETE FROM amp_prices WHERE id=:id AND dirty=0") suspend fun dropAmp(id: String)
+    /** Erases bin items that were deleted more than 15 days ago and already reached the server. */
     @Query("DELETE FROM boards WHERE deletedAt IS NOT NULL AND deletedAt < :t AND dirty = 0") suspend fun purgeBoards(t: Long)
     @Query("DELETE FROM fuses WHERE deletedAt IS NOT NULL AND deletedAt < :t AND dirty = 0") suspend fun purgeFuses(t: Long)
     @Query("DELETE FROM manual_debts WHERE deletedAt IS NOT NULL AND deletedAt < :t AND dirty = 0") suspend fun purgeDebts(t: Long)

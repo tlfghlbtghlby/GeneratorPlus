@@ -56,6 +56,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             push()
             pushMore()
             pull()
+            try { pullPurged() } catch (e: ApiException) { if (offline(e)) throw e }
             val now = System.currentTimeMillis()
             prefs.edit().putLong("lastOk", now).apply()
             state.value = SyncState(false, now, "")
@@ -175,6 +176,28 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     }
 
     private fun del(o: JSONObject): Long? = if (o.isNull("deleted_at")) null else api.parseServerTime(o.getString("deleted_at"))
+
+    /** Removes from this phone the bin items the server erased for good, so they can never come back. */
+    private suspend fun pullPurged() {
+        val key = "cursor_purged"
+        val cur = prefs.getString(key, null)
+        var newest = cur
+        var offset = 0
+        while (true) {
+            val page = api.purgedSince(cur, offset)
+            for (i in 0 until page.length()) {
+                val o = page.getJSONObject(i); val id = o.getString("row_id")
+                when (o.getString("tbl")) {
+                    "boards" -> dao.dropBoard(id); "fuses" -> dao.dropFuse(id); "manual_debts" -> dao.dropDebt(id)
+                    "sub_types" -> dao.dropType(id); "amp_prices" -> dao.dropAmp(id)
+                }
+                val ts = o.getString("purged_at"); if (newest == null || ts > newest) newest = ts
+            }
+            if (page.length() < 1000) break
+            offset += 1000
+        }
+        if (newest != null) prefs.edit().putString(key, newest).apply()
+    }
 
     private suspend fun pull() {
         pullTable("sub_types") { o ->

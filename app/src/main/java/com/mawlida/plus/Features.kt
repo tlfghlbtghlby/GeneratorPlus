@@ -71,8 +71,28 @@ class Book(
     val removed: List<AmpPriceE> = emptyList()
 ) {
     /** Cash actually received; write-offs (مقطوع / مجاني) are kept apart and never counted as money. */
-    val pays: List<PaymentE> = allPays.filter { !it.isWaive }
-    val waives: List<PaymentE> = allPays.filter { it.isWaive }
+    /**
+     * Payments older than the online retention period are rolled into one "carried forward" row per subscriber (note starts with ⊕).
+     * A phone that still holds the original payments ignores that row, so nothing is counted twice; a fresh phone uses it.
+     */
+    private val eff: List<PaymentE> = run {
+        fun isAgg(p: PaymentE) = p.note.startsWith("⊕") || p.note.startsWith("$WAIVE_MARK ⊕")
+        val aggs = allPays.filter(::isAgg)
+        if (aggs.isEmpty()) allPays else {
+            val firstOrig = allPays.filter { !isAgg(it) }.groupBy { it.subscriberId }.mapValues { e -> e.value.minOf { it.createdAt } }
+            val keep = HashSet<String>()
+            aggs.groupBy { it.subscriberId }.forEach { (sid, list) ->
+                list.groupBy { it.isWaive }.forEach { (_, l) ->
+                    val latest = l.maxByOrNull { it.createdAt }!!
+                    val fo = firstOrig[sid]
+                    if (fo == null || fo > latest.createdAt) keep.add(latest.id)
+                }
+            }
+            allPays.filter { !isAgg(it) || it.id in keep }
+        }
+    }
+    val pays: List<PaymentE> = eff.filter { !it.isWaive }
+    val waives: List<PaymentE> = eff.filter { it.isWaive }
     private val price = types.associate { it.id to it.ampPrice }
     /** Price for a month = sum of all pricings added for that month (e.g. 6000 then another 5000); if none, the type's base price. */
     fun priceAt(typeId: String, m: String): Long =
@@ -198,9 +218,12 @@ fun OwnerShell(
     DisposableEffect(db) { onDispose { db.close() } }
     val dao = db.dao()
     val scope = rememberCoroutineScope()
+    LaunchedEffect(api.userId, limited) {
+        if (!limited && api.userId != null) { AutoBackup.setOwner(ctx, api.userId!!); AutoBackup.schedule(ctx) }
+    }
     LaunchedEffect(db) {
         try {
-            val t = System.currentTimeMillis() - 30L * 86_400_000L
+            val t = System.currentTimeMillis() - 15L * 86_400_000L
             dao.purgeBoards(t); dao.purgeFuses(t); dao.purgeDebts(t); dao.purgeTypes(t); dao.purgeAmps(t)
         } catch (e: Exception) { }
     }
@@ -739,7 +762,7 @@ fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
         title = { Text("سلة المحذوفات") },
         text = {
             if (rows.isEmpty()) Text("السلة فارغة")
-            else Column { Text("تُحذف العناصر نهائياً بعد 30 يوماً من حذفها.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            else Column { Text("تُحذف العناصر نهائياً بعد 15 يوماً من حذفها.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(rows) { (title, sub, restore) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {

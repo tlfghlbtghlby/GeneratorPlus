@@ -83,6 +83,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == PICK_BACKUP_CODE && resultCode == RESULT_OK) data?.data?.let { FilePick.cb?.invoke(it) }
+        if (requestCode == PICK_TREE_CODE && resultCode == RESULT_OK) data?.data?.let { FilePick.tree?.invoke(it) }
         if (requestCode == SAVE_CSV_CODE && resultCode == RESULT_OK) data?.data?.let { FilePick.csv?.invoke(it) }
         if (requestCode == SAVE_BACKUP_CODE && resultCode == RESULT_OK) data?.data?.let { FilePick.save?.invoke(it) }
     }

@@ -29,10 +29,11 @@ import java.util.UUID
 import java.util.zip.GZIPInputStream
 
 /** Receives the file chosen from the system file picker (MainActivity forwards onActivityResult here). */
-object FilePick { var cb: ((Uri) -> Unit)? = null; var save: ((Uri) -> Unit)? = null; var csv: ((Uri) -> Unit)? = null }
+object FilePick { var tree: ((Uri) -> Unit)? = null; var cb: ((Uri) -> Unit)? = null; var save: ((Uri) -> Unit)? = null; var csv: ((Uri) -> Unit)? = null }
 const val PICK_BACKUP_CODE = 7001
 const val SAVE_BACKUP_CODE = 7002
 const val SAVE_CSV_CODE = 7003
+const val PICK_TREE_CODE = 7004
 const val BACKUP_EXT = "generatorplus"
 
 class ImportResult(val owner: String, val counts: List<Pair<String, Int>>, val notes: List<String>)
@@ -239,7 +240,7 @@ fun backupJson(b: Book): String {
     j.put("subs", JSONArray(b.subs.map { JSONObject().put("id", it.id).put("serial", it.serial).put("name", it.name)
         .put("phone", it.phone).put("amps", it.amps).put("type", it.typeId).put("note", it.note).put("c", it.createdAt)
         .put("token", it.token).put("board", it.boardId).put("fuse", it.fuseId).put("fixed", it.fixedAmount).put("gift", it.giftAmps).put("free", it.isFree) }))
-    j.put("pays", JSONArray(b.pays.map { JSONObject().put("id", it.id).put("sub", it.subscriberId)
+    j.put("pays", JSONArray((b.pays + b.waives).map { JSONObject().put("id", it.id).put("sub", it.subscriberId)
         .put("amount", it.amount).put("month", it.month).put("note", it.note).put("c", it.createdAt) }))
     j.put("res", JSONArray(b.res.map { JSONObject().put("id", it.id).put("kind", it.kind).put("amount", it.amount)
         .put("month", it.month).put("note", it.note).put("c", it.createdAt) }))
@@ -339,11 +340,12 @@ fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Un
                 } catch (e: Exception) { err = "تعذّر حفظ الملف" }
             }
         }
-        onDispose { FilePick.cb = null; FilePick.save = null; FilePick.csv = null }
+        onDispose { FilePick.tree = null; FilePick.cb = null; FilePick.save = null; FilePick.csv = null }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         PageTop("النسخ الاحتياطي", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AutoBackupCard(scope)
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

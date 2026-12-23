@@ -151,6 +151,7 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
     var showPassword by remember { mutableStateOf(false) }
     var showTheme by remember { mutableStateOf(false) }
     var showChannel by remember { mutableStateOf(false) }
+    var showBot by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun reload() {
@@ -169,7 +170,7 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
             if (page != "home") {
                 TextButton({ page = "home" }) { Text("‹ رجوع", fontSize = 15.sp) }
             }
-            Text(when (page) { "send" -> "إرسال إشعار"; "settings" -> "الإعدادات"; "storage" -> "مساحة التخزين"; else -> "المولدات" },
+            Text(when (page) { "send" -> "إرسال إشعار"; "settings" -> "الإعدادات"; "storage" -> "مساحة التخزين"; "ret" -> "طلبات مدة الحفظ"; else -> "المولدات" },
                 Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
             if (page == "home") {
                 if (loading) CircularProgressIndicator(Modifier.size(22.dp).padding(end = 2.dp), strokeWidth = 2.dp)
@@ -179,6 +180,8 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("إرسال إشعار") }, onClick = { menu = false; page = "send" })
                         DropdownMenuItem(text = { Text("مساحة التخزين") }, onClick = { menu = false; page = "storage" })
+                        DropdownMenuItem(text = { Text("طلبات مدة الحفظ") }, onClick = { menu = false; page = "ret" })
+                        DropdownMenuItem(text = { Text("بوت النسخ الاحتياطي") }, onClick = { menu = false; showBot = true })
                         DropdownMenuItem(text = { Text("قناة التليكرام") }, onClick = { menu = false; showChannel = true })
                         DropdownMenuItem(text = { Text("الإعدادات") }, onClick = { menu = false; page = "settings" })
                         DropdownMenuItem(text = { Text("المظهر") }, onClick = { menu = false; showTheme = true })
@@ -193,11 +196,13 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
                 "send" -> SendTab(api, owners, scope)
                 "settings" -> SettingsTab(api, scope)
                 "storage" -> StorageTab(api, owners)
+                "ret" -> RetentionTab(api, owners, scope)
                 else -> OwnersTab(api, owners, loadError, scope, ::reload)
             }
         }
     }
     if (showPassword) PasswordDialog(api, scope) { showPassword = false }
+    if (showBot) BotDialog(api, scope) { showBot = false }
     if (showChannel) {
         var url by remember { mutableStateOf("") }
         var err by remember { mutableStateOf("") }
@@ -822,6 +827,79 @@ fun StorageTab(api: Api, owners: List<Owner>) {
                             Text("${u.rows} سجل", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(fmtBytes(u.bytes), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun BotDialog(api: Api, scope: kotlinx.coroutines.CoroutineScope, onClose: () -> Unit) {
+    var st by remember { mutableStateOf<Api.BotStatus?>(null) }
+    var token by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    fun load() { scope.launch { try { st = api.botStatus() } catch (e: ApiException) { err = e.message ?: "حدث خطأ" } } }
+    LaunchedEffect(Unit) { load() }
+    AlertDialog(onDismissRequest = onClose, title = { Text("بوت النسخ الاحتياطي (تليجرام)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val s = st
+                if (s != null) {
+                    Text(if (s.connected) "مفعّل: @${s.username}\nالمالكون المرتبطون: ${s.linkedOwners}" else "غير مفعّل",
+                        fontWeight = FontWeight.Bold)
+                }
+                Text("الصق توكن البوت هنا لتفعيله. يُحفظ بشكل سري ولا يظهر لأحد بعد الحفظ.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(token, { token = it.trim(); err = "" }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
+                    label = { Text("توكن البوت") })
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && token.isNotEmpty(), onClick = {
+                scope.launch {
+                    busy = true
+                    try { api.botSetToken(token); token = ""; load() } catch (e: ApiException) { err = e.message ?: "حدث خطأ" }
+                    busy = false
+                }
+            }) { Text("حفظ وتفعيل") }
+        },
+        dismissButton = {
+            Row {
+                if (st?.connected == true) TextButton(enabled = !busy, onClick = {
+                    scope.launch { busy = true; try { api.botRemove(); load() } catch (e: ApiException) { err = e.message ?: "حدث خطأ" }; busy = false }
+                }) { Text("إيقاف", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClose) { Text("إغلاق") }
+            }
+        })
+}
+
+@Composable
+fun RetentionTab(api: Api, owners: List<Owner>, scope: kotlinx.coroutines.CoroutineScope) {
+    var list by remember { mutableStateOf<List<Api.RetentionReq>?>(null) }
+    var err by remember { mutableStateOf("") }
+    fun load() { scope.launch { try { list = api.retentionRequests() } catch (e: ApiException) { err = e.message ?: "حدث خطأ" } } }
+    LaunchedEffect(Unit) { load() }
+    val names = owners.associate { it.id to (it.generatorName.ifBlank { it.ownerName }.ifBlank { it.email }) }
+    fun label(m: Int) = if (m == 12) "سنة" else "$m شهراً"
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val l = list
+        if (l == null) { if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error) else CircularProgressIndicator(); return@Column }
+        if (l.isEmpty()) Text("لا توجد طلبات معلّقة", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(l) { r ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(names[r.ownerId] ?: "مالك", fontWeight = FontWeight.Bold)
+                        Text("المدة الحالية: ${label(r.months)}  ←  المطلوبة: ${label(r.pending)}")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button({ scope.launch { try { api.decideRetention(r.ownerId, true); load() } catch (e: ApiException) { err = e.message ?: "" } } },
+                                Modifier.weight(1f)) { Text("موافقة") }
+                            OutlinedButton({ scope.launch { try { api.decideRetention(r.ownerId, false); load() } catch (e: ApiException) { err = e.message ?: "" } } },
+                                Modifier.weight(1f)) { Text("رفض") }
+                        }
                     }
                 }
             }
