@@ -108,6 +108,12 @@ interface AppDao {
     @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteFuse(id: String, t: Long)
     @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE boardId=:b AND deletedAt IS NULL") suspend fun deleteFusesOf(b: String, t: Long)
     // ---- recycle bin: boards, fuses, debts, subscription types, pricings ----
+    /** Erases bin items that were deleted more than 30 days ago and already reached the server. */
+    @Query("DELETE FROM boards WHERE deletedAt IS NOT NULL AND deletedAt < :t AND dirty = 0") suspend fun purgeBoards(t: Long)
+    @Query("DELETE FROM fuses WHERE deletedAt IS NOT NULL AND deletedAt < :t AND dirty = 0") suspend fun purgeFuses(t: Long)
+    @Query("DELETE FROM manual_debts WHERE deletedAt IS NOT NULL AND deletedAt < :t AND dirty = 0") suspend fun purgeDebts(t: Long)
+    @Query("DELETE FROM sub_types WHERE deletedAt IS NOT NULL AND deletedAt < :t AND dirty = 0") suspend fun purgeTypes(t: Long)
+    @Query("DELETE FROM amp_prices WHERE deletedAt IS NOT NULL AND deletedAt < :t AND dirty = 0") suspend fun purgeAmps(t: Long)
     @Query("SELECT * FROM boards WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedBoards(): Flow<List<BoardE>>
     @Query("SELECT * FROM fuses WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedFuses(): Flow<List<FuseE>>
     @Query("SELECT * FROM manual_debts WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedDebts(): Flow<List<DebtE>>

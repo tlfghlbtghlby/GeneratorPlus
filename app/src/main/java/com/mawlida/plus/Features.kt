@@ -198,6 +198,12 @@ fun OwnerShell(
     DisposableEffect(db) { onDispose { db.close() } }
     val dao = db.dao()
     val scope = rememberCoroutineScope()
+    LaunchedEffect(db) {
+        try {
+            val t = System.currentTimeMillis() - 30L * 86_400_000L
+            dao.purgeBoards(t); dao.purgeFuses(t); dao.purgeDebts(t); dao.purgeTypes(t); dao.purgeAmps(t)
+        } catch (e: Exception) { }
+    }
     LaunchedEffect(api.userId) {
         var first = true
         while (true) {
@@ -733,7 +739,7 @@ fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
         title = { Text("سلة المحذوفات") },
         text = {
             if (rows.isEmpty()) Text("السلة فارغة")
-            else LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            else Column { Text("تُحذف العناصر نهائياً بعد 30 يوماً من حذفها.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(rows) { (title, sub, restore) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -743,7 +749,7 @@ fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
                         TextButton({ scope.launch { restore() } }) { Text("استعادة") }
                     }
                 }
-            }
+            } }
         },
         confirmButton = { TextButton(onClose) { Text("إغلاق") } }
     )
