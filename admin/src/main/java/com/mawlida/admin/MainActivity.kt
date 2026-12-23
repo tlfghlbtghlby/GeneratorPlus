@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -140,93 +142,185 @@ fun LoginScreen(api: Api, onDone: () -> Unit) {
 
 @Composable
 fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout: () -> Unit) {
-    var tab by remember { mutableStateOf(0) }
+    var page by remember { mutableStateOf("home") } // home | send | settings
     var owners by remember { mutableStateOf<List<Owner>>(emptyList()) }
     var loadError by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var showPassword by remember { mutableStateOf(false) }
+    var showTheme by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun reload() {
         scope.launch {
+            loading = true
             try { owners = api.owners(); loadError = "" }
             catch (e: ApiException) { loadError = e.message ?: "حدث خطأ" }
+            loading = false
         }
     }
     LaunchedEffect(Unit) { reload() }
+    androidx.activity.compose.BackHandler(page != "home") { page = "home" }
 
-    val titles = listOf("الحسابات", "إشعار", "الإعدادات", "حسابي")
-    Column(Modifier.fillMaxSize()) {
-        Header(titles[tab])
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            titles.forEachIndexed { i, t ->
-                if (i == tab) Button({ tab = i }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) { Text(t, fontSize = 13.sp) }
-                else OutlinedButton({ tab = i }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) { Text(t, fontSize = 13.sp) }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (page != "home") {
+                TextButton({ page = "home" }) { Text("‹ رجوع", fontSize = 15.sp) }
+            }
+            Text(when (page) { "send" -> "إرسال إشعار"; "settings" -> "الإعدادات"; else -> "الحسابات" },
+                Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            if (page == "home") {
+                if (loading) CircularProgressIndicator(Modifier.size(22.dp).padding(end = 2.dp), strokeWidth = 2.dp)
+                else TextButton({ reload() }) { Text("⟳", fontSize = 24.sp) }
+                Box {
+                    TextButton({ menu = true }) { Text("⋮", fontSize = 26.sp, fontWeight = FontWeight.Bold) }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(text = { Text("إرسال إشعار") }, onClick = { menu = false; page = "send" })
+                        DropdownMenuItem(text = { Text("الإعدادات") }, onClick = { menu = false; page = "settings" })
+                        DropdownMenuItem(text = { Text("المظهر") }, onClick = { menu = false; showTheme = true })
+                        DropdownMenuItem(text = { Text("تغيير كلمة المرور") }, onClick = { menu = false; showPassword = true })
+                        DropdownMenuItem(text = { Text("تسجيل الخروج") }, onClick = { menu = false; onLogout() })
+                    }
+                }
             }
         }
         Box(Modifier.weight(1f)) {
-            when (tab) {
-                0 -> OwnersTab(api, owners, loadError, scope, ::reload)
-                1 -> SendTab(api, owners, scope)
-                2 -> SettingsTab(api, scope)
-                else -> AccountTab(api, mode, onMode, scope, onLogout)
+            when (page) {
+                "send" -> SendTab(api, owners, scope)
+                "settings" -> SettingsTab(api, scope)
+                else -> OwnersTab(api, owners, loadError, scope, ::reload)
             }
         }
     }
+    if (showPassword) PasswordDialog(api, scope) { showPassword = false }
+    if (showTheme) AlertDialog(
+        onDismissRequest = { showTheme = false },
+        title = { Text("المظهر") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(ThemeMode.SYSTEM to "تلقائي", ThemeMode.LIGHT to "فاتح", ThemeMode.DARK to "داكن").forEach { (m, label) ->
+                    if (m == mode) Button({ onMode(m); showTheme = false }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text(label) }
+                    else OutlinedButton({ onMode(m); showTheme = false }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text(label) }
+                }
+            }
+        },
+        confirmButton = { TextButton({ showTheme = false }) { Text("إغلاق") } }
+    )
 }
 
-private val dateFmt = SimpleDateFormat("yyyy/MM/dd", Locale.US)
+private val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+private val dateTimeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
 fun fmtDate(ms: Long) = if (ms <= 0) "-" else dateFmt.format(Date(ms))
+fun fmtDateTime(ms: Long) = if (ms <= 0) "-" else dateTimeFmt.format(Date(ms))
+
+private val GreenC = Color(0xFF22C55E)
+private val AmberC = Color(0xFFF59E0B)
+private val RedC = Color(0xFFEF4444)
+private val PurpleC = Color(0xFF8B5CF6)
+
+@Composable
+fun StatCard(n: Int, label: String, color: Color, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(16.dp)).background(color.copy(alpha = if (selected) 0.28f else 0.13f))
+        .clickable(onClick = onClick).padding(vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("$n", color = color, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun Pill(text: String, color: Color, modifier: Modifier = Modifier) {
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Text(text, color = color, fontSize = 13.sp)
+    }
+}
+
+private fun ownerState(o: Owner, now: Long = System.currentTimeMillis()): String = when {
+    o.trashed -> "trash"
+    !o.hasLicense -> "none"
+    !o.active -> "stopped"
+    o.expiresAt <= now -> "expired"
+    o.daysLeft(now) <= 7 -> "soon"
+    else -> "active"
+}
 
 @Composable
 fun OwnersTab(api: Api, owners: List<Owner>, error: String, scope: CoroutineScope, reload: () -> Unit) {
     var query by remember { mutableStateOf("") }
-    var picked by remember { mutableStateOf<Owner?>(null) }
-    var showTrash by remember { mutableStateOf(false) }
-    val trashCount = owners.count { it.trashed }
-    val shown = owners.filter { it.trashed == showTrash }.filter {
+    var pickedId by remember { mutableStateOf<String?>(null) }
+    var filter by remember { mutableStateOf("all") } // all | active | soon | expired | trash
+    val live = owners.filter { !it.trashed }
+    val trashCount = owners.size - live.size
+    val activeN = live.count { ownerState(it) in listOf("active", "soon") }
+    val soonN = live.count { ownerState(it) == "soon" }
+    val expiredN = live.count { ownerState(it) in listOf("expired", "stopped", "none") }
+    val shown = owners.filter {
+        when (filter) {
+            "trash" -> it.trashed
+            "active" -> ownerState(it) in listOf("active", "soon")
+            "soon" -> ownerState(it) == "soon"
+            "expired" -> ownerState(it) in listOf("expired", "stopped", "none")
+            else -> !it.trashed
+        }
+    }.filter {
         query.isBlank() || it.generatorName.contains(query, true) || it.ownerName.contains(query, true) ||
             it.phone.contains(query) || it.email.contains(query, true)
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("بحث بالاسم أو المولدة أو الهاتف أو البريد") })
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (!showTrash) Button({ }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الحسابات (${owners.size - trashCount})", fontSize = 13.sp) }
-            else OutlinedButton({ showTrash = false }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الحسابات (${owners.size - trashCount})", fontSize = 13.sp) }
-            if (showTrash) Button({ }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("🗑 سلة المحذوفات ($trashCount)", fontSize = 13.sp) }
-            else OutlinedButton({ showTrash = true }, Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("🗑 سلة المحذوفات ($trashCount)", fontSize = 13.sp) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatCard(live.size, "الكل", PurpleC, filter == "all", Modifier.weight(1f)) { filter = "all" }
+            StatCard(activeN, "فعّال", GreenC, filter == "active", Modifier.weight(1f)) { filter = "active" }
+            StatCard(soonN, "ينتهي قريباً", AmberC, filter == "soon", Modifier.weight(1f)) { filter = "soon" }
+            StatCard(expiredN, "منتهٍ", RedC, filter == "expired", Modifier.weight(1f)) { filter = "expired" }
+        }
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
+            placeholder = { Text("بحث بالاسم أو المولدة أو الهاتف أو البريد") },
+            leadingIcon = { Text("🔍") })
+        if (trashCount > 0 || filter == "trash") {
+            if (filter == "trash") Button({ filter = "all" }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("🗑 سلة المحذوفات ($trashCount) — اضغط للعودة") }
+            else OutlinedButton({ filter = "trash" }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("🗑 سلة المحذوفات ($trashCount)") }
         }
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+        if (shown.isEmpty() && error.isEmpty()) Text("لا توجد حسابات", Modifier.fillMaxWidth().padding(24.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         shown.forEach { o ->
-            Card(Modifier.fillMaxWidth().clickable { picked = o }, shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(o.generatorName.ifBlank { "بدون اسم" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("${o.ownerName} · ${o.phone}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (o.email.isNotBlank()) Text(o.email, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                    Text("${o.governorate} ${o.area}".trim(), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    val status = when {
-                        o.trashed -> "في السلة · يُحذف نهائياً بعد ${o.trashDaysLeft()} يوم"
-                        !o.hasLicense -> "بلا اشتراك"
-                        !o.active -> "موقوف"
-                        o.expiresAt <= System.currentTimeMillis() -> "منتهي"
-                        else -> "فعّال · متبقي ${o.daysLeft()} يوم"
+            val st = ownerState(o)
+            val (badge, bcolor) = when (st) {
+                "trash" -> "${o.trashDaysLeft()} يوم" to RedC
+                "active" -> "${o.daysLeft()} يوم" to GreenC
+                "soon" -> "${o.daysLeft()} يوم" to AmberC
+                "stopped" -> "موقوف" to RedC
+                "none" -> "بلا اشتراك" to RedC
+                else -> "منتهٍ" to RedC
+            }
+            Card(Modifier.fillMaxWidth().clickable { pickedId = o.id }, shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f)) {
+                            Text(o.generatorName.ifBlank { o.ownerName.ifBlank { "بدون اسم" } }, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                            Text(listOf(o.ownerName, o.phone).filter { it.isNotBlank() }.joinToString(" · "),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                        }
+                        Pill(badge, bcolor)
                     }
-                    Text("${planName(o.plan)} · $status", color = MaterialTheme.colorScheme.secondary,
-                        fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill(planName(o.plan), if (o.plan == "trial") AmberC else PurpleC)
+                        val place = "${o.governorate} ${o.area}".trim()
+                        if (place.isNotEmpty()) Pill(place, MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
+        Spacer(Modifier.height(16.dp))
     }
-    picked?.let { o -> OwnerDialog(api, o, scope, { picked = null }, reload) }
+    owners.firstOrNull { it.id == pickedId }?.let { o -> OwnerSheet(api, o, scope, { pickedId = null }, reload) }
 }
 
 fun planName(p: String) = when (p) {
-    "trial" -> "تجربة"
+    "trial" -> "تجريبي"
     "monthly" -> "شهري"
     "yearly" -> "سنوي"
     "" -> "-"
@@ -234,31 +328,38 @@ fun planName(p: String) = when (p) {
 }
 
 @Composable
-fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, reload: () -> Unit) {
+private fun InfoRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(0.4f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
+        Text(value.ifBlank { "-" }, Modifier.weight(0.6f), fontSize = 16.sp)
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun OwnerSheet(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, reload: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var pwd by remember { mutableStateOf(false) }
     var askTrash by remember { mutableStateOf(false) }
     var askPurge by remember { mutableStateOf(false) }
+    var custom by remember { mutableStateOf("") }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
 
-    fun run(block: suspend () -> Unit) {
+    fun run(close: Boolean = true, block: suspend () -> Unit) {
         busy = true; error = ""
         scope.launch {
-            try { block(); reload(); onClose() }
-            catch (e: ApiException) { error = e.message ?: "حدث خطأ"; busy = false }
-        }
-    }
-
-    fun apply(plan: String, starts: Long, expires: Long, active: Boolean) {
-        busy = true; error = ""
-        scope.launch {
-            try { api.saveLicense(o.id, plan, starts, expires, active); reload(); onClose() }
-            catch (e: ApiException) { error = e.message ?: "حدث خطأ"; busy = false }
+            try { block(); reload(); if (close) onClose() }
+            catch (e: ApiException) { error = e.message ?: "حدث خطأ" }
+            busy = false
         }
     }
     val now = System.currentTimeMillis()
     val base = if (o.expiresAt > now) o.expiresAt else now
     val day = 86_400_000L
+    fun apply(plan: String, starts: Long, expires: Long, active: Boolean) = run(false) { api.saveLicense(o.id, plan, starts, expires, active) }
+    fun extend(days: Int) = apply(if (days >= 365) "yearly" else "monthly",
+        if (o.startsAt > 0) minOf(o.startsAt, now) else now, base + days * day, true)
 
     if (pwd) SetOwnerPasswordDialog(api, o, scope) { pwd = false }
     if (askTrash) TrashDialog(api, o, onCancel = { askTrash = false }) { days -> askTrash = false; run { api.trashOwner(o.id, days) } }
@@ -269,61 +370,85 @@ fun OwnerDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, 
         confirmButton = { TextButton({ askPurge = false; run { api.purgeOwner(o.id) } }) { Text("نعم، احذف نهائياً", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ askPurge = false }) { Text("إلغاء") } }
     )
-    AlertDialog(
-        onDismissRequest = { if (!busy) onClose() },
-        title = { Text(o.generatorName.ifBlank { o.ownerName }) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${o.ownerName} · ${o.phone}")
-                if (o.email.isNotBlank()) {
-                    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(o.email, Modifier.weight(1f), fontSize = 14.sp)
-                        TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(o.email)) }) { Text("نسخ", fontSize = 12.sp) }
-                    }
+    val st = ownerState(o, now)
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { if (!busy) onClose() },
+        containerColor = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
+            Text(o.generatorName.ifBlank { o.ownerName }, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(14.dp))
+            InfoRow("الاسم", o.ownerName)
+            InfoRow("الهاتف", o.phone)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { InfoRow("الدخول", o.email) }
+                if (o.email.isNotBlank()) TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(o.email)) }) { Text("نسخ") }
+            }
+            InfoRow("المنطقة", "${o.governorate} ${o.area}".trim())
+            androidx.compose.material3.Divider(Modifier.padding(vertical = 12.dp))
+            if (error.isNotEmpty()) { Text(error, color = MaterialTheme.colorScheme.error); Spacer(Modifier.height(8.dp)) }
+            if (o.trashed) {
+                Text("🗑 الحساب في سلة المحذوفات منذ ${fmtDate(o.deletedAt)} ويُحذف نهائياً في ${fmtDate(o.purgeAt)} (بعد ${o.trashDaysLeft()} يوم). لا يستطيع صاحبه الدخول حالياً.",
+                    color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(12.dp))
+                Button({ run { api.restoreOwner(o.id) } }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("استرجاع الحساب") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton({ askPurge = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
+                    Text("حذف نهائي الآن", color = MaterialTheme.colorScheme.error)
                 }
-                if (o.trashed) {
-                    Text("🗑 الحساب في سلة المحذوفات منذ ${fmtDate(o.deletedAt)} ويُحذف نهائياً في ${fmtDate(o.purgeAt)} (بعد ${o.trashDaysLeft()} يوم). لا يستطيع صاحبه الدخول حالياً.",
-                        color = MaterialTheme.colorScheme.error)
-                    Button({ run { api.restoreOwner(o.id) } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("استرجاع الحساب") }
-                    OutlinedButton({ askPurge = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text("حذف نهائي الآن", color = MaterialTheme.colorScheme.error)
-                    }
-                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-                    return@Column
-                }
-                Text("النوع: ${planName(o.plan)}")
-                Text("البداية: ${fmtDate(o.startsAt)}  ·  النهاية: ${fmtDate(o.expiresAt)}")
-                Text("الحالة: " + if (o.active) "مفعّل" else "موقوف")
-                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-                Text("تمديد الاشتراك", fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton({ apply("monthly", if (o.startsAt > 0) minOf(o.startsAt, now) else now, base + 30 * day, true) },
-                        enabled = !busy, modifier = Modifier.weight(1f)) { Text("+30 يوم", fontSize = 12.sp) }
-                    OutlinedButton({ apply("monthly", if (o.startsAt > 0) minOf(o.startsAt, now) else now, base + 90 * day, true) },
-                        enabled = !busy, modifier = Modifier.weight(1f)) { Text("+90 يوم", fontSize = 12.sp) }
-                    OutlinedButton({ apply("yearly", if (o.startsAt > 0) minOf(o.startsAt, now) else now, base + 365 * day, true) },
-                        enabled = !busy, modifier = Modifier.weight(1f)) { Text("+سنة", fontSize = 12.sp) }
-                }
-                OutlinedButton({ pwd = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("تعيين كلمة مرور جديدة") }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton({ apply(o.plan.ifBlank { "trial" }, o.startsAt.takeIf { it > 0 } ?: now,
-                        if (o.expiresAt > 0) o.expiresAt else now + 15 * day, !o.active) },
-                        enabled = !busy && o.hasLicense, modifier = Modifier.weight(1f)) {
-                        Text(if (o.active) "إيقاف الحساب" else "تفعيل الحساب", fontSize = 12.sp)
-                    }
-                    OutlinedButton({ apply(o.plan.ifBlank { "trial" }, o.startsAt.takeIf { it > 0 } ?: now, now, o.active) },
-                        enabled = !busy && o.hasLicense, modifier = Modifier.weight(1f)) {
-                        Text("إنهاء الآن", fontSize = 12.sp)
-                    }
-                }
-                OutlinedButton({ askTrash = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text("🗑 حذف الحساب", color = MaterialTheme.colorScheme.error)
+                return@Column
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("الاشتراك", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                when (st) {
+                    "active", "soon" -> Pill("يتبقى ${o.daysLeft(now)} يوم", if (st == "soon") AmberC else GreenC)
+                    "stopped" -> Pill("موقوف", RedC)
+                    "none" -> Pill("بلا اشتراك", RedC)
+                    else -> Pill("منتهٍ", RedC)
                 }
             }
-        },
-        confirmButton = { TextButton(enabled = !busy, onClick = onClose) { Text("إغلاق") } }
-    )
+            InfoRow("ينتهي في", fmtDate(o.expiresAt))
+            InfoRow("النوع", planName(o.plan))
+            InfoRow("بدأ في", fmtDate(o.startsAt))
+            Spacer(Modifier.height(8.dp))
+            Text("تمديد الاشتراك", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(30, 90, 180, 365).forEach { d ->
+                    Box(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(enabled = !busy) { extend(d) }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                        Text("$d+", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(custom, { custom = it.filter { c -> c.isDigit() }.take(4) }, Modifier.weight(1f), singleLine = true,
+                    shape = RoundedCornerShape(14.dp), placeholder = { Text("عدد أيام") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                Button({ custom.toIntOrNull()?.takeIf { it > 0 }?.let { extend(it); custom = "" } },
+                    enabled = !busy && (custom.toIntOrNull() ?: 0) > 0, modifier = Modifier.height(56.dp), shape = RoundedCornerShape(14.dp)) { Text("تمديد") }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ apply(o.plan.ifBlank { "trial" }, o.startsAt.takeIf { it > 0 } ?: now,
+                    if (o.expiresAt > 0) o.expiresAt else now + 15 * day, !o.active) },
+                    enabled = !busy && o.hasLicense, modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp)) {
+                    Text(if (o.active) "إيقاف الحساب" else "تفعيل الحساب")
+                }
+                OutlinedButton({ apply(o.plan.ifBlank { "trial" }, o.startsAt.takeIf { it > 0 } ?: now, now, o.active) },
+                    enabled = !busy && o.hasLicense, modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp)) {
+                    Text("إنهاء الاشتراك الآن", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            androidx.compose.material3.Divider(Modifier.padding(vertical = 16.dp))
+            Text("إدارة الحساب", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton({ pwd = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("تعيين كلمة مرور جديدة") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton({ askTrash = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
+                Text("🗑 حذف الحساب", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
 }
 
 @Composable
