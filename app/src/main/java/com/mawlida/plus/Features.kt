@@ -160,7 +160,12 @@ class Book(
         val names = subs.associate { it.id to it.name }
         wallet.filter { it.type != "start" }.forEach { w ->
             when {
-                w.type.startsWith("settle") -> out.add(WRow(w.id, "settle", -w.amount, if (w.type == "settle_full") "تحاسب كامل" else "تحاسب جزئي", w.note, w.withAcc, w.createdAt, true))
+                w.type.startsWith("settle") -> {
+                    val label = if (w.type == "settle_full") "تحاسب كامل" else "تحاسب جزئي"
+                    // the money leaves the accountant's hands and lands in the owner's: the total in the wallet does not change
+                    out.add(WRow(w.id, "settle", -w.amount, label, w.note, w.withAcc, w.createdAt, true))
+                    out.add(WRow(w.id, "settle_in", w.amount, "استلام من محاسب ($label)", w.note, "", w.createdAt, false, w.withAcc))
+                }
                 w.kind == "deposit" -> out.add(WRow(w.id, "deposit", w.amount, "إيداع", w.note, "", w.createdAt, true))
                 else -> out.add(WRow(w.id, "withdraw", -w.amount, "سحب", w.note, "", w.createdAt, true))
             }

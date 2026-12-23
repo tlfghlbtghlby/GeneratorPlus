@@ -67,7 +67,7 @@ fun ColumnScope.WalletSection(b: Book, dao: AppDao, scope: CoroutineScope) {
 
     val all = b.walletRows(owner)
     val filtered = all.filter { r ->
-        (accFilter == null || r.acc == accFilter) && (typeFilter == null || r.type == typeFilter) &&
+        (accFilter == null || r.acc == accFilter) && (typeFilter == null || r.type == typeFilter || (typeFilter == "settle" && r.type == "settle_in")) &&
             (dayFilter == null || day(r.time) == day(dayFilter!!))
     }
     val anyFilter = accFilter != null || typeFilter != null || dayFilter != null
@@ -155,7 +155,7 @@ fun ColumnScope.WalletSection(b: Book, dao: AppDao, scope: CoroutineScope) {
                 if (r.desc.isNotBlank()) Text((if (r.type == "payment") "المشترك: " else "الوصف: ") + r.desc)
                 if (r.type == "payment" && r.extra.isNotBlank()) Text("عن شهر: " + monthLabel(r.extra))
                 Text("التاريخ: " + dayTime(r.time))
-                Text(if (r.type == "settle") "تحاسب مع: " + nm(r.acc) else "المحاسب: " + nm(r.acc))
+                Text(when (r.type) { "settle" -> "تحاسب مع: " + nm(r.acc); "settle_in" -> "استلمها المدير من: " + nm(r.extra); else -> "المحاسب: " + nm(r.acc) })
             } },
             confirmButton = { TextButton({ detail = null }) { Text("إغلاق") } },
             dismissButton = if (r.deletable && !Me.accountant) ({ TextButton({
