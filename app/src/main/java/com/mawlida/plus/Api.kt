@@ -58,11 +58,15 @@ object Me {
 }
 
 val ACC_PERMS = listOf(
-    "pay" to "تسجيل التسديدات",
+    "pay" to "تسديد الاشتراكات",
     "paycustom" to "التسديد المخصص (جزئي / مقطوع / مجاني)",
     "editsub" to "تعديل معلومات المشترك",
-    "wallet" to "رؤية المحفظة",
-    "stats" to "رؤية الإحصائيات",
+    "boardsmgr" to "البوردات والمشتركين (إضافة)",
+    "prices" to "تسعيرة الأمبير والاشتراكات",
+    "resources" to "الموارد",
+    "stats" to "الإحصائيات",
+    "wallet" to "إدارة المحفظة (رؤيتها)",
+    "balance" to "إدارة الرصيد (إضافة وسحب)",
     "phones" to "رؤية أرقام هواتف المشتركين",
     "wa" to "إرسال رسائل الوتساب"
 )
@@ -254,7 +258,8 @@ class Api(private val appCtx: Context) {
         return o
     }
     fun applyPerms(p: JSONObject) {
-        Me.perms = ACC_PERMS.map { it.first }.filter { p.optBoolean(it, false) }.toSet()
+        val mgr = p.optBoolean("manager", false)
+        Me.perms = if (mgr) ACC_PERMS.map { it.first }.toSet() + "manager" else ACC_PERMS.map { it.first }.filter { p.optBoolean(it, false) }.toSet()
         Me.boardIds = p.optJSONArray("boards")?.let { arr -> (0 until arr.length()).map { arr.getString(it) }.toSet() } ?: emptySet()
         prefs.edit().putString("acc_perms", p.toString()).apply()
     }
@@ -273,10 +278,13 @@ class Api(private val appCtx: Context) {
     suspend fun reissueCode(accId: String): String =
         call("POST", rest("rpc/reissue_accountant_code"), JSONObject().put("p_acc", accId).toString()).trim().trim('"')
     /** Signs in an accountant with only the code the owner gave them; returns the owner id. The code works once. */
-    suspend fun accountantLogin(code: String): String {
-        val (st, t) = raw("POST", "$SUPABASE_URL/functions/v1/accountant-login", JSONObject().put("code", code).toString(), auth = false)
+    suspend fun accountantLogin(code: String): String = accountantLoginBody(JSONObject().put("code", code), "رمز المحاسب غير صحيح أو منتهي أو مستعمل")
+    suspend fun accountantLoginPhone(phone: String, password: String): String =
+        accountantLoginBody(JSONObject().put("phone", phone).put("password", password), "رقم الهاتف أو كلمة المرور غير صحيحة")
+    private suspend fun accountantLoginBody(body: JSONObject, wrong: String): String {
+        val (st, t) = raw("POST", "$SUPABASE_URL/functions/v1/accountant-login", body.toString(), auth = false)
         if (st == 429) throw ApiException("محاولات خاطئة كثيرة، حاول بعد 15 دقيقة")
-        if (st == 400) throw ApiException("رمز المحاسب غير صحيح أو منتهي أو مستعمل")
+        if (st == 400) throw ApiException(wrong)
         if (st !in 200..299) throw ApiException("تعذر الدخول الآن، حاول مرة أخرى")
         val o = JSONObject(t)
         save(o.getJSONObject("session"))
@@ -286,10 +294,15 @@ class Api(private val appCtx: Context) {
     private suspend fun accAdmin(body: JSONObject): JSONObject =
         JSONObject(call("POST", "$SUPABASE_URL/functions/v1/accountant-admin", body.toString()))
     /** Creates the accountant with a permanent code; returns (id, code). */
-    suspend fun createAccountant(name: String): Pair<String, String> {
-        val o = accAdmin(JSONObject().put("action", "create").put("name", name))
+    suspend fun createAccountant(name: String, phone: String = "", password: String = "", manager: Boolean = false,
+                                 perms: Set<String> = emptySet(), boards: List<String> = emptyList()): Pair<String, String> {
+        val pj = JSONObject(); perms.forEach { pj.put(it, true) }
+        val o = accAdmin(JSONObject().put("action", "create").put("name", name).put("phone", phone).put("password", password)
+            .put("manager", manager).put("perms", pj).put("boards", JSONArray(boards)))
         return o.getString("id") to o.getString("code")
     }
+    suspend fun setAccountantPassword(id: String, password: String) { accAdmin(JSONObject().put("action", "set_password").put("acc", id).put("password", password)) }
+    suspend fun setAccountantPhone(id: String, phone: String) { accAdmin(JSONObject().put("action", "set_phone").put("acc", id).put("phone", phone)) }
     suspend fun accountantCode(id: String): String = accAdmin(JSONObject().put("action", "ensure_code").put("acc", id)).getString("code")
     /** New code; with logoutAll everyone who entered with the old one is signed out. */
     suspend fun rotateAccountantCode(id: String, logoutAll: Boolean): String =

@@ -109,7 +109,7 @@ fun ColumnScope.WalletSection(b: Book, dao: AppDao, scope: CoroutineScope) {
         }
     }
     Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (Me.can("balance")) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton({ dialog = "withdraw" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("سحب رصيد") }
         OutlinedButton({ dialog = "deposit" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("إضافة رصيد") }
     }

@@ -27,12 +27,13 @@ fun BoardsPage(b: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) 
     var fuseId by remember { mutableStateOf("") }
     var sheet by remember { mutableStateOf("") } // board | fuse
     BackHandler {
-        when (view) { "list" -> onBack(); "fuse", "import", "addsub" -> view = "board"; else -> view = "list" }
+        when (view) { "list" -> onBack(); "fuse", "import", "addsub" -> view = "board"; "addsubfuse" -> view = "fuse"; else -> view = "list" }
     }
     val board = b.boards.firstOrNull { it.id == boardId }
     val fuse = b.fuses.firstOrNull { it.id == fuseId }
 
     when {
+        view == "addsubfuse" && fuse != null -> SubscriberFormPage(null, b, dao, scope, { view = "fuse" }, presetBoard = fuse.boardId, presetFuse = fuse.id)
         view == "addsub" && board != null -> SubscriberFormPage(null, b, dao, scope, { view = "board" }, presetBoard = board.id, presetFuse = "")
         view == "list" || board == null -> Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
             PageTop("ادارة البوردات", onBack)
@@ -97,6 +98,8 @@ fun BoardsPage(b: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) 
                         DropdownMenu(dd, { dd = false }) { b.boards.forEach { x -> DropdownMenuItem(text = { Text(x.name) }, onClick = { target = x.id; dd = false }) } }
                     }
                 }
+                Button({ view = "addsubfuse" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("إضافة مشترك", fontSize = 17.sp) }
+                Spacer(Modifier.height(10.dp))
                 OutlinedButton({
                     guard(ctx, "حذف فيز") {
                         scope.launch { val t = System.currentTimeMillis(); dao.clearFuse(fuse.id, t); dao.deleteFuse(fuse.id, t) }

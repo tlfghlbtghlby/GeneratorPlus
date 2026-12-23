@@ -236,6 +236,9 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var acc by remember { mutableStateOf(false) }
     var accCode by remember { mutableStateOf("") }
+    var accMode by remember { mutableStateOf("phone") }
+    var accPhone by remember { mutableStateOf("") }
+    var accPass by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(initialMessage) }
     var info by remember { mutableStateOf("") }
@@ -247,7 +250,8 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
     BackHandler(enabled = register) { register = false; error = ""; info = "" }
 
     fun validate(): String? = when {
-        acc -> if (accCode.length != 16) "اكتب رمز المحاسب كاملاً (16 حرفاً)" else null
+        acc && accMode == "code" -> if (accCode.length != 16) "اكتب رمز المحاسب كاملاً (16 حرفاً)" else null
+        acc -> if (accPhone.length != phoneLen(accPhone)) PHONE_RULE else if (accPass.isEmpty()) "اكتب كلمة السر" else null
         register && (!email.contains("@") || email.length < 5) -> "اكتب بريداً إلكترونياً صحيحاً"
         !register && !email.contains("@") && email.count { it.isDigit() } < 9 -> "اكتب بريدك الإلكتروني أو رقم هاتفك"
         !register && email.contains("@") && email.length < 5 -> "اكتب بريداً إلكترونياً صحيحاً"
@@ -269,7 +273,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
         scope.launch {
             try {
                 if (acc) {
-                    val o = api.accountantLogin(accCode)
+                    val o = if (accMode == "code") api.accountantLogin(accCode) else api.accountantLoginPhone(accPhone, accPass)
                     ctxA.getSharedPreferences("gp_role", android.content.Context.MODE_PRIVATE).edit().putString("acc_" + api.userId, o).apply()
                     onDone()
                 } else if (register) {
@@ -369,9 +373,27 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
 
                     if (!register) Row(Modifier.fillMaxWidth().clickable { acc = !acc; error = ""; info = "" }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(acc, { acc = it; error = ""; info = "" })
-                        Text("لدي رمز محاسب", fontSize = 14.sp)
+                        Text("أنا محاسب", fontSize = 14.sp)
                     }
                     if (acc) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(accMode == "phone", { accMode = "phone"; error = "" }, { Text("رقم الهاتف وكلمة السر", fontSize = 13.sp) })
+                            FilterChip(accMode == "code", { accMode = "code"; error = "" }, { Text("الرمز", fontSize = 13.sp) })
+                        }
+                        if (accMode == "phone") {
+                            Text("اكتب رقم هاتفك وكلمة السر اللتين وضعهما صاحب المولدة لك. يبقى دخولك محفوظاً على هذا الجهاز.",
+                                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedTextField(accPhone, { accPhone = it.filter { c -> c.isDigit() }.let { d -> d.take(phoneLen(d)) } },
+                                Modifier.fillMaxWidth(), shape = fieldShape, label = { Text("رقم الهاتف") }, singleLine = true,
+                                supportingText = { Text("${accPhone.length}/${phoneLen(accPhone)}") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next), keyboardActions = next)
+                            OutlinedTextField(accPass, { accPass = it }, Modifier.fillMaxWidth(), shape = fieldShape, label = { Text("كلمة السر") }, singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { submit() }))
+                        }
+                    }
+                    if (acc && accMode == "code") {
                         Text("أدخل الرمز الذي أعطاك إياه صاحب المولدة فقط. رمز ثابت يمكنك استخدامه على أكثر من جهاز، ولا يتغيّر إلا إذا غيّره صاحب المولدة.",
                             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         OutlinedTextField(accCode, {

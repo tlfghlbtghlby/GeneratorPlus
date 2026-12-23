@@ -260,7 +260,7 @@ fun OwnerShell(
 
     val all = listOf(1 to ("👥" to "قائمة المشتركين"), 0 to ("📊" to "الإحصائيات"),
         3 to ("🛠" to "الموارد"), 4 to ("⚙️" to "الإعدادات"))
-    val shown = if (limited) all.filter { it.first != 3 && (it.first != 0 || Me.can("stats")) } else all
+    val shown = if (limited) all.filter { (it.first != 3 || Me.can("resources")) && (it.first != 0 || Me.can("stats")) } else all
     val items = shown.map { it.second }
     val curTab = shown.getOrNull(tab)?.first ?: 0
     Scaffold(
@@ -278,7 +278,7 @@ fun OwnerShell(
                 0 -> StatsTab(s, book, month, { month = it }, limited, alerts,
                     dues = { DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited) },
                     wallet = { if (Me.can("wallet")) WalletPage(book, dao, scope) })
-                1 -> SubscribersTab(book, dao, scope, readOnly = limited)
+                1 -> SubscribersTab(book, dao, scope, readOnly = limited, canAdd = !limited || Me.can("boardsmgr"))
                 3 -> FinanceTab(book, month, { month = it }, dao, scope)
                 else -> SettingsTab(api, s, mode, onMode, onRefresh, onLogout, limited, book, dao, scope, sync)
             }
@@ -322,7 +322,7 @@ fun Screen2(title: String, content: @Composable ColumnScope.() -> Unit) {
 // ---------- subscribers ----------
 
 @Composable
-fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, readOnly: Boolean = false) {
+fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, readOnly: Boolean = false, canAdd: Boolean = !readOnly) {
     val ctxA = androidx.compose.ui.platform.LocalContext.current
     var q by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<SubscriberE?>(null) }
@@ -410,7 +410,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
                 }
             }
         }
-        if (!readOnly) {
+        if (canAdd) {
             Spacer(Modifier.height(10.dp))
             Button({ adding = true }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("إضافة مشترك", fontSize = 17.sp) }
         }

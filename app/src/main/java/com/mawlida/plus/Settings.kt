@@ -63,6 +63,7 @@ fun SettingsTab(
         "license" -> { LicensePage(s, { page = "" }, onRefresh); return }
         "sessions" -> { SessionsPage(api) { page = "" }; return }
     }
+    if (plans == "accountants") { AccountantsPage(api, book, scope) { plans = "" }; return }
     if (plans == "boards") { BoardsPage(book, dao, scope) { plans = "" }; return }
     if (plans.isNotEmpty()) { PlansPage(plans, book, dao, scope) { plans = "" }; return }
     if (wallet) {
@@ -114,7 +115,7 @@ fun SettingsTab(
                 SRow("🧩", "الاشتراكات") { plans = "types" }
                 SRow("🔌", "ادارة البوردات") { plans = "boards" }
                 SRow("＄", "تسعيرة الأمبير") { plans = "prices" }
-                SRow("💼", "المحاسبون") { dlg = "acc" }
+                SRow("💼", "المحاسبون") { plans = "accountants" }
                 SRow("👛", "المحفظة") { wallet = true }
                 SRow("🗑", "سلة المحذوفات", last = true) { dlg = "bin" }
             }
@@ -125,6 +126,11 @@ fun SettingsTab(
                 SRow("⚙️", "اعدادات اخرى", last = true) { page = "other" }
             }
         } else {
+            val adm = listOfNotNull(
+                if (Me.can("prices")) Triple("🧩", "الاشتراكات", "types") else null,
+                if (Me.can("boardsmgr")) Triple("🔌", "ادارة البوردات", "boards") else null,
+                if (Me.can("prices")) Triple("＄", "تسعيرة الأمبير", "prices") else null)
+            if (adm.isNotEmpty()) SGroup("إدارة") { adm.forEachIndexed { i, (ic, l, k) -> SRow(ic, l, last = i == adm.lastIndex) { plans = k } } }
             SGroup("تخصيص") { SRow("🔤", "الخط", last = true) { page = "font" } }
             Spacer(Modifier.height(12.dp))
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),

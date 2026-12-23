@@ -120,7 +120,7 @@ fun StatsTab(
             }
         }
         item { BigCard("المبلغ الكلي", money(b.totalDue), Modifier.fillMaxWidth()) }
-        if (!limited) item { BigCard("المحفظة", money(b.walletBalance), Modifier.fillMaxWidth().clickable { page = 2 }) }
+        if (!limited || Me.can("wallet")) item { BigCard("المحفظة", money(b.walletBalance), Modifier.fillMaxWidth().clickable { page = 2 }) }
         item { BigCard("مجموع أرصدة المشتركين المتبقية", money(b.totalCredit), Modifier.fillMaxWidth().clickable { page = 3 }) }
         item { OutlinedButton({ page = 1 }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp)) {
             Text("المستحقات والدفعات وتسجيل دفعة") } }
