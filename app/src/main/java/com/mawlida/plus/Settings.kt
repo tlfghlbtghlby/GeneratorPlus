@@ -132,7 +132,10 @@ fun SettingsTab(
                 if (Me.can("boardsmgr")) Triple("🔌", "ادارة البوردات", "boards") else null,
                 if (Me.can("prices")) Triple("＄", "تسعيرة الأمبير", "prices") else null)
             if (adm.isNotEmpty()) SGroup("إدارة") { adm.forEachIndexed { i, (ic, l, k) -> SRow(ic, l, last = i == adm.lastIndex) { plans = k } } }
-            SGroup("تخصيص") { SRow("🔤", "الخط", last = true) { page = "font" } }
+            SGroup("تخصيص") {
+                SRow("🖨", "إعدادات الطابعة") { page = "printer" }
+                SRow("🔤", "الخط", last = true) { page = "font" }
+            }
             Spacer(Modifier.height(12.dp))
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
