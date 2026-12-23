@@ -254,8 +254,10 @@ fun renderReceipt(ctx: Context, text: String, qr: String?, widthDots: Int): andr
     val parts = ArrayList<Pair<android.text.StaticLayout?, Int>>() // layout or divider(null)
     val lines = text.split("\n")
     var h = pad
+    var logoH = 0
     lines.forEachIndexed { i, l ->
-        if (l.startsWith("---")) { parts.add(null to 10); h += 10 }
+        if (l == "[LOGO]") { val s = (widthDots * 0.42f).toInt(); logoH = s + 8; parts.add(null to -logoH); h += logoH }
+        else if (l.startsWith("---")) { parts.add(null to 10); h += 10 }
         else if (l.isNotBlank()) {
             val paint = if (i == 0) big else normal
             val al = if (i == 0) android.text.Layout.Alignment.ALIGN_CENTER else android.text.Layout.Alignment.ALIGN_OPPOSITE
@@ -279,6 +281,13 @@ fun renderReceipt(ctx: Context, text: String, qr: String?, widthDots: Int): andr
     val c = android.graphics.Canvas(bmp); c.drawColor(android.graphics.Color.WHITE)
     var y = pad.toFloat()
     for ((sl, step) in parts) {
+        if (sl == null && step < 0) {
+            val side = (widthDots * 0.42f).toInt()
+            val src = android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.receipt_logo)
+            if (src != null) c.drawBitmap(android.graphics.Bitmap.createScaledBitmap(src, side, side, true), (widthDots - side) / 2f, y + 4, null)
+            y += -step
+            continue
+        }
         if (sl == null) {
             val ln = android.graphics.Paint().apply { color = android.graphics.Color.BLACK; strokeWidth = 2f }
             c.drawLine(pad.toFloat(), y + 5, (widthDots - pad).toFloat(), y + 5, ln)
@@ -344,10 +353,12 @@ fun receiptText(
     sub: SubscriberE? = null, book: Book? = null
 ): String {
     val gen = LocalPrefs.gen(ctx).ifBlank { shop }
-    val title = if (LocalPrefs.rf(ctx, "gen")) gen else "وصل تسديد"
+    val title = "نظام مولدة بلس"
     val w = when (LocalPrefs.paper(ctx)) { "80" -> 48; "48" -> 26; else -> 32 }
     val line = "-".repeat(w)
-    val sb = StringBuilder("$title\n$line\nالمشترك: $name\n")
+    val sb = StringBuilder("$title\n[LOGO]\n$line\n")
+    if (LocalPrefs.rf(ctx, "gen") && gen.isNotBlank()) sb.append("المولدة: $gen\n")
+    sb.append("المشترك: $name\n")
     if (sub != null && book != null) {
         book.boards.firstOrNull { it.id == sub.boardId }?.let { if (LocalPrefs.rf(ctx, "board")) sb.append("البورد: ${it.name}\n") }
         book.fuses.firstOrNull { it.id == sub.fuseId }?.let { if (LocalPrefs.rf(ctx, "fuse")) sb.append("الفيز: ${it.name}\n") }
