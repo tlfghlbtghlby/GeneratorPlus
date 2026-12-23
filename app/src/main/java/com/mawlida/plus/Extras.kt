@@ -188,7 +188,7 @@ fun ToolDialogs(dlg: String, setDlg: (String) -> Unit, book: Book, api: Api, dao
                     ctx.startActivity(Intent.createChooser(i, "حفظ النسخة").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     ActLog.add(ctx, "إنشاء نسخة احتياطية")
                 }) { Text("إنشاء ومشاركة") } },
-                dismissButton = { Row {
+                dismissButton = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton({
                         scope.launch {
                             msg = try {
@@ -406,7 +406,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
             val id = askRot; askRot = ""
             scope.launch { try { codes = codes + (id to api.rotateAccountantCode(id, true)); msg = "تم تغيير الرمز وتسجيل خروج الجميع" } catch (e: Exception) { msg = "تعذر تغيير الرمز" } }
         }) { Text("تسجيل خروجهم") } },
-        dismissButton = { Row {
+        dismissButton = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TextButton({
                 val id = askRot; askRot = ""
                 scope.launch { try { codes = codes + (id to api.rotateAccountantCode(id, false)); msg = "تم تغيير الرمز وبقي الداخلون كما هم" } catch (e: Exception) { msg = "تعذر تغيير الرمز" } }

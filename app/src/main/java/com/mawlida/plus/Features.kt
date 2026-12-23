@@ -482,7 +482,7 @@ fun SubscriberDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("حذف المشترك") },
         text = { Text("هل تريد حذف ${cur?.name}؟") },
-        confirmButton = { TextButton({ confirmDelete = false; onDelete() }) { Text("حذف", color = MaterialTheme.colorScheme.error) } },
+        confirmButton = { TextButton({ confirmDelete = false; onDelete() }) { Text("حذف") } },
         dismissButton = { TextButton({ confirmDelete = false }) { Text("إلغاء") } }
     )
 }

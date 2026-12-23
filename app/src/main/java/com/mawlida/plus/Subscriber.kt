@@ -263,7 +263,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             text = { Text("المبلغ ${money(d.due)} • المتبقي ${money(d.left)}" + if (d.note.isNotBlank()) "\n${d.note}" else "") },
             confirmButton = { TextButton({ payFor = d; debtOpt = null }) { Text("تسديد") } },
             dismissButton = {
-                Row {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton({
                         guard(ctx, "حذف دين") { scope.launch { dao.deleteDebt(d.manualId!!, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دين ${money(d.due)}") }
                         debtOpt = null

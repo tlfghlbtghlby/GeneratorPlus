@@ -209,7 +209,7 @@ fun AccountantDetailPage(api: Api, book: Book, scope: CoroutineScope, o: JSONObj
             askRot = false
             scope.launch { try { code = api.rotateAccountantCode(id, true); msg = "تم تغيير الرمز وتسجيل خروج الجميع" } catch (e: Exception) { msg = "تعذر تغيير الرمز" } }
         }) { Text("تسجيل خروجهم") } },
-        dismissButton = { Row {
+        dismissButton = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TextButton({
                 askRot = false
                 scope.launch { try { code = api.rotateAccountantCode(id, false); msg = "تم تغيير الرمز وبقي الداخلون كما هم" } catch (e: Exception) { msg = "تعذر تغيير الرمز" } }

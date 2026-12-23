@@ -20,6 +20,14 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth as fillW
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -61,10 +69,26 @@ fun AlertDialog(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)) {
-                if (dismissButton != null) dismissButton()
-                confirmButton()
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (dismissButton != null) CompositionLocalProvider(LocalBigBtn provides 2) { dismissButton() }
+                CompositionLocalProvider(LocalBigBtn provides 1) { confirmButton() }
             }
         }
+    }
+}
+
+/** 0 = ordinary text button, 1 = main action of a pop-up (filled, big, oval), 2 = secondary action (outlined, big, oval). */
+val LocalBigBtn = compositionLocalOf { 0 }
+
+/** Same-package stand-in for the stock TextButton: inside a pop-up it becomes a big oval button, elsewhere it stays a text button. */
+@Composable
+fun TextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+    val style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold)
+    val m = modifier.fillW().height(54.dp)
+    val shape = RoundedCornerShape(28.dp)
+    when (LocalBigBtn.current) {
+        1 -> androidx.compose.material3.Button(onClick, m, enabled, shape = shape) { ProvideTextStyle(style) { content() } }
+        2 -> androidx.compose.material3.OutlinedButton(onClick, m, enabled, shape = shape) { ProvideTextStyle(style) { content() } }
+        else -> androidx.compose.material3.TextButton(onClick, modifier, enabled, content = content)
     }
 }
