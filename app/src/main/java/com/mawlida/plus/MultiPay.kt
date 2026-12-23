@@ -72,6 +72,11 @@ fun MultiPaySheet(s: SubscriberE, b: Book, debts: List<DebtRow>, dao: AppDao, sc
                         android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp)) { Text("طباعة الوصل") }
+                if (done.isNotEmpty()) Button({
+                    val t = multiReceiptText(ctx, b, s, done, after)
+                    if (s.phone.isNotBlank()) openLink(ctx, waLink(s.phone, t)) else shareText(ctx, t)
+                }, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFF25D366), contentColor = androidx.compose.ui.graphics.Color.White)) { Text("إرسال الوصل على الوتساب") }
                 OutlinedButton(onClose, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp)) { Text("إغلاق") }
             } else {
                 Text("تسديد متعدد لـ ${s.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold)

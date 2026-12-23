@@ -298,7 +298,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                     android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
-            onShare = { shareText(ctx, text) },
+            onShare = { if (s.phone.isNotBlank()) openLink(ctx, waLink(s.phone, text)) else shareText(ctx, text) },
             onClose = { detail = null })
     }
 }

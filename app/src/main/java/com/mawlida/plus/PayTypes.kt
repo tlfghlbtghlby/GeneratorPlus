@@ -140,7 +140,11 @@ fun ReceiptSheet(p: PaymentE, s: SubscriberE, typeName: String, ampPrice: Long, 
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                 Text("إلغاء الوصل", fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
-            Button(onPrint, Modifier.fillMaxWidth().height(54.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)) {
+            Button(onShare, Modifier.fillMaxWidth().height(54.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFF25D366), contentColor = androidx.compose.ui.graphics.Color.White)) {
+                Text("إرسال الوصل على الوتساب", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(onPrint, Modifier.fillMaxWidth().height(54.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)) {
                 Text("طباعة الوصل", fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
         }
