@@ -177,6 +177,17 @@ class Api(ctx: Context) {
         }
     }
 
+    data class OwnerUsage(val ownerId: String, val rows: Long, val bytes: Long)
+    data class StorageStats(val dbBytes: Long, val limitBytes: Long, val owners: List<OwnerUsage>)
+
+    suspend fun storageStats(): StorageStats {
+        val j = JSONObject(call("POST", rest("rpc/admin_storage_stats"), "{}"))
+        val a = j.getJSONArray("owners")
+        return StorageStats(j.getLong("db_bytes"), j.getLong("limit_bytes"), (0 until a.length()).map {
+            val o = a.getJSONObject(it); OwnerUsage(o.getString("owner_id"), o.getLong("rows"), o.getLong("bytes"))
+        })
+    }
+
     suspend fun saveLicense(ownerId: String, plan: String, startsAt: Long, expiresAt: Long, active: Boolean) {
         val body = JSONObject().put("plan", plan).put("starts_at", iso(startsAt))
             .put("expires_at", iso(expiresAt)).put("active", active).toString()

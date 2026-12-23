@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -166,7 +169,7 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
             if (page != "home") {
                 TextButton({ page = "home" }) { Text("‹ رجوع", fontSize = 15.sp) }
             }
-            Text(when (page) { "send" -> "إرسال إشعار"; "settings" -> "الإعدادات"; else -> "المولدات" },
+            Text(when (page) { "send" -> "إرسال إشعار"; "settings" -> "الإعدادات"; "storage" -> "مساحة التخزين"; else -> "المولدات" },
                 Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
             if (page == "home") {
                 if (loading) CircularProgressIndicator(Modifier.size(22.dp).padding(end = 2.dp), strokeWidth = 2.dp)
@@ -175,6 +178,7 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
                     TextButton({ menu = true }) { Text("⋮", fontSize = 26.sp, fontWeight = FontWeight.Bold) }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("إرسال إشعار") }, onClick = { menu = false; page = "send" })
+                        DropdownMenuItem(text = { Text("مساحة التخزين") }, onClick = { menu = false; page = "storage" })
                         DropdownMenuItem(text = { Text("قناة التليكرام") }, onClick = { menu = false; showChannel = true })
                         DropdownMenuItem(text = { Text("الإعدادات") }, onClick = { menu = false; page = "settings" })
                         DropdownMenuItem(text = { Text("المظهر") }, onClick = { menu = false; showTheme = true })
@@ -188,6 +192,7 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
             when (page) {
                 "send" -> SendTab(api, owners, scope)
                 "settings" -> SettingsTab(api, scope)
+                "storage" -> StorageTab(api, owners)
                 else -> OwnersTab(api, owners, loadError, scope, ::reload)
             }
         }
@@ -775,4 +780,51 @@ fun SetOwnerPasswordDialog(api: Api, o: Owner, scope: CoroutineScope, onClose: (
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("إلغاء") } }
     )
+}
+
+
+private fun fmtBytes(b: Long): String = when {
+    b >= 1_048_576 -> String.format(java.util.Locale.US, "%.1f MB", b / 1_048_576.0)
+    b >= 1024 -> String.format(java.util.Locale.US, "%.0f KB", b / 1024.0)
+    else -> "$b B"
+}
+
+@Composable
+fun StorageTab(api: Api, owners: List<Owner>) {
+    var st by remember { mutableStateOf<Api.StorageStats?>(null) }
+    var err by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { try { st = api.storageStats() } catch (e: ApiException) { err = e.message ?: "حدث خطأ" } }
+    val s = st
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (s == null) {
+            if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error) else CircularProgressIndicator()
+            return@Column
+        }
+        val frac = (s.dbBytes.toFloat() / s.limitBytes).coerceIn(0f, 1f)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("تخزين السحابة كاملة", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                LinearProgressIndicator(progress = { frac }, Modifier.fillMaxWidth().height(10.dp),
+                    color = if (frac > 0.8f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                Text("${fmtBytes(s.dbBytes)} من ${fmtBytes(s.limitBytes)} (${(frac * 100).toInt()}%)")
+                Text("المتبقي ${fmtBytes((s.limitBytes - s.dbBytes).coerceAtLeast(0))}", fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        val names = owners.associate { it.id to (it.generatorName.ifBlank { it.ownerName }.ifBlank { it.email }) }
+        Text("حجم بيانات كل مالك (تقريبي)", fontWeight = FontWeight.Bold)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(s.owners) { u ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(names[u.ownerId] ?: "حساب محذوف", fontWeight = FontWeight.Bold)
+                            Text("${u.rows} سجل", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(fmtBytes(u.bytes), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
 }
