@@ -50,6 +50,9 @@ fun MultiPaySheet(s: SubscriberE, b: Book, debts: List<DebtRow>, dao: AppDao, sc
     var err by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf<List<PaymentE>?>(null) }
     var after by remember { mutableStateOf(0L) }
+    var waivedTotal by remember { mutableStateOf(0L) }
+    var kind by remember { mutableStateOf(PayKind.PARTIAL) }
+    val canCustom = !Me.accountant || Me.can("paycustom")
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp).padding(bottom = 12.dp)
@@ -57,10 +60,13 @@ fun MultiPaySheet(s: SubscriberE, b: Book, debts: List<DebtRow>, dao: AppDao, sc
             val done = saved
             if (done != null) {
                 Text("تم التسديد ✓", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("وصل رقم ${receiptNoOf(done.first().createdAt)} • ${money(done.sumOf { it.amount })}", fontWeight = FontWeight.Bold)
-                done.sortedBy { it.month }.forEach { Text("• ${monthLabel(it.month.take(7))}: ${money(it.amount)}") }
+                if (done.isNotEmpty()) {
+                    Text("وصل رقم ${receiptNoOf(done.first().createdAt)} • ${money(done.sumOf { it.amount })}", fontWeight = FontWeight.Bold)
+                    done.sortedBy { it.month }.forEach { Text("• ${monthLabel(it.month.take(7))}: ${money(it.amount)}") }
+                }
+                if (waivedTotal > 0) Text("المعفى: ${money(waivedTotal)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("المتبقي على المشترك: ${money(after)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button({
+                if (done.isNotEmpty()) Button({
                     scope.launch {
                         val r = printText(ctx, multiReceiptText(ctx, b, s, done, after), qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
                         android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
@@ -79,29 +85,48 @@ fun MultiPaySheet(s: SubscriberE, b: Book, debts: List<DebtRow>, dao: AppDao, sc
                 }
                 HorizontalDivider()
                 Text("مجموع المحدد: ${money(total)}", fontWeight = FontWeight.Bold)
-                OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() }.take(10) }, Modifier.fillMaxWidth(),
-                    label = { Text("المبلغ المسدد (يمكن تقليله لتسديد جزء)") }, singleLine = true,
+                if (canCustom) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PayKind.values().forEach { k ->
+                            FilterChip(kind == k, { kind = k; err = ""; amount = total.toString() }, { Text(k.label, fontSize = 13.sp) })
+                        }
+                    }
+                    Text(when (kind) {
+                        PayKind.PARTIAL -> "يُسجَّل المبلغ المدفوع، والباقي يبقى ديناً على المشترك."
+                        PayKind.CUT -> "يُسجَّل المبلغ المدفوع، ويُعفى المشترك من باقي الديون المحددة."
+                        PayKind.FREE -> "تُسدَّد الديون المحددة كاملة بلا استلام أي مبلغ."
+                    }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (kind != PayKind.FREE) OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() }.take(10) }, Modifier.fillMaxWidth(),
+                    label = { Text(if (kind == PayKind.CUT) "المبلغ المدفوع" else "المبلغ المسدد (يمكن تقليله لتسديد جزء)") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("ملاحظة (اختياري)") })
                 if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 Button({
-                    val a = amount.toLongOrNull()
-                    if (a == null || a <= 0) { err = "اكتب مبلغاً صحيحاً"; return@Button }
+                    val a = if (kind == PayKind.FREE) 0L else amount.toLongOrNull()
+                    if (a == null || (kind != PayKind.FREE && a <= 0)) { err = "اكتب مبلغاً صحيحاً"; return@Button }
                     if (a > total) { err = "المبلغ أكبر من مجموع الديون المحددة"; return@Button }
                     val now = System.currentTimeMillis()
                     var rest = a
                     val made = ArrayList<PaymentE>()
+                    val waives = ArrayList<PaymentE>()
+                    val clearAll = kind != PayKind.PARTIAL
+                    val tag = WAIVE_MARK + " " + (if (kind == PayKind.FREE) "تسديد مجاني" else "تسديد مقطوع") + if (note.isNotBlank()) " - ${note.trim()}" else ""
                     for (d in chosen) {
-                        if (rest <= 0) break
                         val p = minOf(rest, d.left); rest -= p
-                        made.add(PaymentE(UUID.randomUUID().toString(), s.id, p, d.month.take(7), note.trim(), now, now, null, true, createdBy = Me.id))
+                        if (p > 0) made.add(PaymentE(UUID.randomUUID().toString(), s.id, p, d.month.take(7), note.trim(), now, now, null, true, createdBy = Me.id))
+                        val w = if (clearAll) d.left - p else 0L
+                        if (w > 0) waives.add(PaymentE(UUID.randomUUID().toString(), s.id, w, d.month.take(7), tag, now + 1, now + 1, null, true, createdBy = Me.id))
+                        if (!clearAll && rest <= 0) break
                     }
-                    val debtAfter = (b.debtTotal(s) - a).coerceAtLeast(0)
+                    val waived = waives.sumOf { it.amount }
+                    val debtAfter = (b.debtTotal(s) - a - waived).coerceAtLeast(0)
                     scope.launch {
                         made.forEach { dao.put(it) }
-                        ActLog.add(ctx, "تسديد متعدد ${money(a)} من ${s.name} (${made.size} دين، وصل ${receiptNoOf(now)})")
-                        saved = made; after = debtAfter
-                        if (LocalPrefs.autoPrint(ctx)) {
+                        waives.forEach { dao.put(it) }
+                        ActLog.add(ctx, "${kind.label} متعدد ${money(a)} من ${s.name} (${chosen.size} دين" + (if (made.isNotEmpty()) "، وصل ${receiptNoOf(now)}" else "") + (if (waived > 0) "، أُعفي ${money(waived)}" else "") + ")")
+                        saved = made; after = debtAfter; waivedTotal = waived
+                        if (made.isNotEmpty() && LocalPrefs.autoPrint(ctx)) {
                             val r = printText(ctx, multiReceiptText(ctx, b, s, made, debtAfter), qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
                             android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
                         }
