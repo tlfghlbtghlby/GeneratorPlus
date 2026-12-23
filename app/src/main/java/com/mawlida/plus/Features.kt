@@ -536,7 +536,7 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
                             val r = printText(ctx, receiptText(ctx, "مولدة بلس", byId[p.subscriberId]?.name ?: "", money(p.amount), monthLabel(month),
                                 serial = byId[p.subscriberId]?.serial ?: 0, amps = byId[p.subscriberId]?.amps ?: 0,
                                 ampPrice = byId[p.subscriberId]?.let { b.priceAt(it.typeId, month) } ?: 0L,
-                                debt = byId[p.subscriberId]?.let { b.debtTotal(it) } ?: -1L), qr = byId[p.subscriberId]?.token?.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+                                debt = byId[p.subscriberId]?.let { b.debtTotal(it) } ?: -1L, sub = byId[p.subscriberId], book = b), qr = byId[p.subscriberId]?.token?.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
                             android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show() } }) { Text("طباعة") }
                         if (canDelete) TextButton({ guard(ctx, "حذف دفعة") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "حذف دفعة ${money(p.amount)}") } }) {
                             Text("حذف", color = MaterialTheme.colorScheme.error)

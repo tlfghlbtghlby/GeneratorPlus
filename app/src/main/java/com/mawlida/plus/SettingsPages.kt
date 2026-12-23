@@ -129,7 +129,7 @@ fun PrinterPage(onBack: () -> Unit, onDesign: () -> Unit, scope: CoroutineScope)
 fun ReceiptDesignPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     BackHandler { onBack() }
-    val keys = listOf("gen" to "كتابة اسم المولدة", "amount" to "المبلغ الكلي", "debt" to "الديون المستحقة", "serial" to "رقم الجوزة",
+    val keys = listOf("board" to "كتابة اسم البورد", "fuse" to "كتابة اسم الفيز", "gen" to "كتابة اسم المولدة", "amount" to "المبلغ الكلي", "debt" to "الديون المستحقة", "serial" to "رقم الجوزة", "house" to "رقم الدار",
         "amps" to "عدد الأمبيرات", "price" to "سعر الأمبير", "month" to "شهر التسديد", "acct" to "اسم المحاسب", "note" to "ملاحظة")
     val st = remember { mutableStateMapOf<String, Boolean>().apply { keys.forEach { (k, _) -> put(k, LocalPrefs.rf(ctx, k)) } } }
     var note by remember { mutableStateOf(LocalPrefs.receiptFooter(ctx)) }

@@ -340,14 +340,20 @@ suspend fun printText(ctx: Context, text: String, qr: String? = null): String = 
 fun receiptText(
     ctx: Context, shop: String, name: String, amount: String, month: String,
     serial: Int = 0, amps: Int = 0, ampPrice: Long = 0, debt: Long = -1,
-    items: List<Pair<String, String>> = emptyList(), receiptNo: String = ""
+    items: List<Pair<String, String>> = emptyList(), receiptNo: String = "",
+    sub: SubscriberE? = null, book: Book? = null
 ): String {
     val gen = LocalPrefs.gen(ctx).ifBlank { shop }
     val title = if (LocalPrefs.rf(ctx, "gen")) gen else "وصل تسديد"
     val w = when (LocalPrefs.paper(ctx)) { "80" -> 48; "48" -> 26; else -> 32 }
     val line = "-".repeat(w)
     val sb = StringBuilder("$title\n$line\nالمشترك: $name\n")
+    if (sub != null && book != null) {
+        book.boards.firstOrNull { it.id == sub.boardId }?.let { if (LocalPrefs.rf(ctx, "board")) sb.append("البورد: ${it.name}\n") }
+        book.fuses.firstOrNull { it.id == sub.fuseId }?.let { if (LocalPrefs.rf(ctx, "fuse")) sb.append("الفيز: ${it.name}\n") }
+    }
     if (serial > 0 && LocalPrefs.rf(ctx, "serial")) sb.append("رقم الجوزة: $serial\n")
+    if (sub != null && sub.houseNumber.isNotBlank() && LocalPrefs.rf(ctx, "house")) sb.append("رقم الدار: ${sub.houseNumber}\n")
     if (amps > 0 && LocalPrefs.rf(ctx, "amps")) sb.append("عدد الأمبيرات: $amps\n")
     if (ampPrice > 0 && LocalPrefs.rf(ctx, "price")) sb.append("سعر الأمبير: ${money(ampPrice)}\n")
     if (receiptNo.isNotBlank()) sb.append("رقم الوصل: $receiptNo\n")

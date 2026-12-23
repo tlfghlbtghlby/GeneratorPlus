@@ -167,7 +167,7 @@ suspend fun recordPayment(ctx: Context, dao: AppDao, b: Book, s: SubscriberE, mo
     })
     if (print && cash > 0) {
         val r = printText(ctx, receiptText(ctx, "مولدة بلس", s.name, money(cash), monthLabel(month),
-            serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, month), debt = (b.debtTotal(s) - cash - waive).coerceAtLeast(0)),
+            serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, month), debt = (b.debtTotal(s) - cash - waive).coerceAtLeast(0), sub = s, book = b),
             qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
         android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
     }

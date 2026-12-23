@@ -115,6 +115,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                         b.boards.firstOrNull { it.id == s.boardId }?.let { InfoRow("🔌", "البورد", it.name) }
                         b.fuses.firstOrNull { it.id == s.fuseId }?.let { InfoRow("🔋", "الفيز", it.name) }
                         InfoRow("#", "رقم الجوزة", s.serial.toString())
+                        if (s.houseNumber.isNotBlank()) InfoRow("🏠", "رقم الدار", s.houseNumber)
                         InfoRow("⚡", "عدد الامبيرات", if (s.giftAmps > 0) "${s.amps} + ${s.giftAmps} هدية" else s.amps.toString())
                         if (s.isFree) InfoRow("🆓", "نوع الاشتراك", "مجاني")
                         if (s.fixedAmount > 0) InfoRow("💵", "مبلغ شهري ثابت", money(s.fixedAmount))
@@ -244,6 +245,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() }.take(10) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
                 label = { Text("مبلغ الدين") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
+            OutlinedTextField(house, { house = it.take(30) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), singleLine = true, label = { Text("رقم الدار (اختياري)") })
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), label = { Text("ملاحظة (اختياري)") })
             if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
             Button({
@@ -285,7 +287,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
         val due = allCharges.firstOrNull { it.month.take(7) == p.month.take(7) && it.manualId == null }?.due ?: 0L
         val who = if (p.createdBy.isBlank() || p.createdBy == Me.owner) "المالك" else (Me.names[p.createdBy]?.takeIf { it.isNotBlank() } ?: "محاسب")
         val text = if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة بلس", s.name, money(p.amount), monthLabel(p.month),
-            serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s))
+            serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s), sub = s, book = b)
         ReceiptSheet(p, s, b.typeName(s), b.priceAt(s.typeId, p.month), due, who, canCancel = !readOnly,
             onCancel = {
                 guard(ctx, "إلغاء وصل") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "إلغاء وصل ${money(p.amount)}") }
@@ -334,6 +336,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
     var typeId by remember { mutableStateOf(cur?.typeId ?: b.types.firstOrNull()?.id ?: "") }
     var phone by remember { mutableStateOf(cur?.phone ?: "") }
     var note by remember { mutableStateOf(cur?.note ?: "") }
+    var house by remember { mutableStateOf(cur?.houseNumber ?: "") }
     var dd by remember { mutableStateOf(c0.get(Calendar.DAY_OF_MONTH)) }
     var mm by remember { mutableStateOf(c0.get(Calendar.MONTH) + 1) }
     var yy by remember { mutableStateOf(c0.get(Calendar.YEAR)) }
@@ -426,9 +429,9 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                     scope.launch {
                         val now = System.currentTimeMillis()
                         ActLog.add(ctx, (if (cur == null) "إضافة مشترك: " else "تعديل مشترك: ") + name.trim())
-                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free))
+                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, houseNumber = house.trim()))
                         else dao.put(cur.copy(name = name.trim(), phone = phone.trim(), amps = a, typeId = typeId, note = note.trim(),
-                            serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, createdAt = created, updatedAt = now, dirty = true, attempts = 0))
+                            serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, houseNumber = house.trim(), createdAt = created, updatedAt = now, dirty = true, attempts = 0))
                     }
                     onClose()
                 }

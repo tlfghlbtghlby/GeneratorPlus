@@ -117,14 +117,13 @@ object MoliImport {
             subs.forEach {
                 val extra = ArrayList<String>()
                 it.s("notes")?.let { n -> extra.add(n) }
-                it.s("houseNumber")?.let { h -> extra.add("رقم الدار: $h") }
                 if (it.l("amperDiscount") > 0) extra.add("خصم ${it.l("amperDiscount")} أمبير")
                 if (!it.b("isActive")) extra.add("غير مفعل")
                 val e = SubscriberE(uid(it.s("id")), it.l("index").toInt(), it.s("name") ?: "مشترك", it.s("phoneNumber") ?: "",
                     it.l("amperCount").toInt(), uid(it.s("subscriptionId")), extra.joinToString(" | "),
                     ts(it.s("createdAt"), now), now, null, true,
                     boardId = it.s("boardId")?.let { x -> uid(x) } ?: "", fuseId = it.s("phaseId")?.let { x -> uid(x) } ?: "",
-                    fixedAmount = it.l("fixedDueAmount"), isFree = it.b("isFree"))
+                    fixedAmount = it.l("fixedDueAmount"), isFree = it.b("isFree"), houseNumber = it.s("houseNumber") ?: "")
                 subById[it.s("id")] = e
                 RestoreJob.tick(); dao.put(e)
             }
