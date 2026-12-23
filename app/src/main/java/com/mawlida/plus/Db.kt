@@ -246,6 +246,17 @@ interface AppDao {
     // ---- recycle bin ----
     @Query("SELECT * FROM subscribers WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedSubscribers(): Flow<List<SubscriberE>>
     @Query("SELECT * FROM payments WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedPayments(): Flow<List<PaymentE>>
+    // ---- reset everything (soft delete: rows go to the recycle bin and the deletion syncs) ----
+    @Query("UPDATE subscribers SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeSubs(t: Long)
+    @Query("UPDATE payments SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipePays(t: Long)
+    @Query("UPDATE resources SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeRes(t: Long)
+    @Query("UPDATE ops_entries SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeOps(t: Long)
+    @Query("UPDATE wallet_entries SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeWallet(t: Long)
+    @Query("UPDATE amp_prices SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeAmps(t: Long)
+    @Query("UPDATE manual_debts SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeDebts(t: Long)
+    @Query("UPDATE boards SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeBoards(t: Long)
+    @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeFuses(t: Long)
+    @Query("UPDATE sub_types SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeTypes(t: Long)
     @Query("UPDATE subscribers SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreSubscriber(id: String, t: Long)
     @Query("UPDATE payments SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restorePayment(id: String, t: Long)
 }

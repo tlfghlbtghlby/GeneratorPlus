@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 @Composable
 private fun SGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -148,7 +149,9 @@ fun SettingsTab(
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                 SRow("💾", "النسخ الاحتياطي والاستعادة") { page = "restore" }
                 SRow("📜", "سجل الحركات") { page = "log" }
-                SRow("📱", "الجلسات", last = true) { page = "sessions" }
+                SRow("📱", "الجلسات") { page = "sessions" }
+                SRow("🧹", "تصفير رصيد جميع المشتركين", danger = true) { dlg = "zero" }
+                SRow("🗑", "حذف جميع بيانات التطبيق وتصفيره", danger = true, last = true) { dlg = "wipe" }
             }
         }
 
@@ -189,6 +192,55 @@ fun SettingsTab(
             }, confirmButton = { TextButton({ dlg = "" }) { Text("حسناً") } })
         "support" -> AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("للتواصل والدعم") },
             text = { Column { ContactButtons(s.settings) } }, confirmButton = { TextButton({ dlg = "" }) { Text("إغلاق") } })
+        "zero", "wipe" -> {
+            val wipe = dlg == "wipe"
+            var typed by remember { mutableStateOf("") }
+            var busy by remember { mutableStateOf(false) }
+            val need = LocalPrefs.gen(ctx).ifBlank { s.profile?.generatorName ?: "" }.trim()
+            val ok = need.isNotEmpty() && typed.trim() == need && !busy
+            val owing = remember(book) { book.subs.count { book.debtTotal(it) > 0 } }
+            AlertDialog(
+                onDismissRequest = { if (!busy) dlg = "" },
+                title = { Text(if (wipe) "حذف جميع بيانات التطبيق" else "تصفير رصيد جميع المشتركين") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(if (wipe) "سيتم حذف كل المشتركين والدفعات والديون والمصروفات والمحفظة والبوردات والاشتراكات والتسعيرات، ويبدأ التطبيق فارغاً. تبقى المحذوفات في سلة المحذوفات."
+                        else "سيتم إعفاء الديون المستحقة على جميع المشتركين ($owing مشترك عليه دين) فيصبح رصيد كل مشترك صفراً. لا يُحسب الإعفاء مبلغاً مستلماً، ويمكن حذف كل إعفاء من صفحة المشترك.")
+                        if (need.isEmpty()) Text("اكتب اسم المولدة أولاً من الإعدادات (اسم المولدة) ثم أعد المحاولة.", color = MaterialTheme.colorScheme.error)
+                        else {
+                            Text("للتأكيد اكتب اسم المولدة كما هو: $need", fontWeight = FontWeight.Bold)
+                            OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth(), singleLine = true,
+                                shape = RoundedCornerShape(14.dp), placeholder = { Text(need) })
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton({
+                        busy = true
+                        scope.launch {
+                            val now = System.currentTimeMillis()
+                            if (wipe) {
+                                dao.wipePays(now); dao.wipeDebts(now); dao.wipeSubs(now); dao.wipeFuses(now); dao.wipeBoards(now)
+                                dao.wipeRes(now); dao.wipeOps(now); dao.wipeWallet(now); dao.wipeAmps(now); dao.wipeTypes(now)
+                                ActLog.add(ctx, "حذف جميع بيانات التطبيق")
+                            } else {
+                                var n = 0
+                                book.subs.forEach { sub ->
+                                    val d = book.debtTotal(sub)
+                                    if (d > 0) {
+                                        dao.put(PaymentE(UUID.randomUUID().toString(), sub.id, d, currentMonth(), WAIVE_MARK + " تصفير الرصيد", now + 1, now + 1, null, true, createdBy = Me.id)); n++
+                                    }
+                                }
+                                ActLog.add(ctx, "تصفير رصيد $n مشترك")
+                            }
+                            sync.run()
+                            busy = false; dlg = ""
+                        }
+                    }, enabled = ok) { Text(if (wipe) "حذف الكل" else "تصفير", color = if (ok) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline) }
+                },
+                dismissButton = { TextButton({ dlg = "" }, enabled = !busy) { Text("إلغاء") } }
+            )
+        }
         "delete" -> {
             var err by remember { mutableStateOf("") }
             var typed by remember { mutableStateOf("") }
