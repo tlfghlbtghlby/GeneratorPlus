@@ -116,14 +116,20 @@ class Api(private val appCtx: Context) {
 
     private fun refreshToken() = prefs.getString("refresh", null)
 
-    private suspend fun refresh(): Boolean {
-        val rt = refreshToken() ?: return false
+    /** 1 = refreshed, 0 = the server refused the saved login, -1 = could not reach the server (login is kept). */
+    private suspend fun refreshState(): Int {
+        val rt = refreshToken() ?: return 0
         return try {
             val (code, t) = raw("POST", "$SUPABASE_URL/auth/v1/token?grant_type=refresh_token",
                 JSONObject().put("refresh_token", rt).toString(), auth = false)
-            if (code in 200..299) { save(JSONObject(t)); true } else false
-        } catch (e: Exception) { false }
+            when {
+                code in 200..299 -> { save(JSONObject(t)); 1 }
+                code in 400..499 && code != 408 && code != 429 -> 0
+                else -> -1
+            }
+        } catch (e: Exception) { -1 }
     }
+    private suspend fun refresh(): Boolean = refreshState() == 1
 
     private fun errText(t: String): String {
         val m = try {
@@ -151,10 +157,32 @@ class Api(private val appCtx: Context) {
         token = o.getString("access_token")
         userId = o.getJSONObject("user").getString("id")
         email = o.getJSONObject("user").optString("email", email)
-        prefs.edit().putString("refresh", o.getString("refresh_token")).apply()
+        prefs.edit().putString("refresh", o.getString("refresh_token")).putString("uid", userId).putString("uemail", email).apply()
     }
 
-    suspend fun restore(): Boolean = refresh()
+    /** Opens the saved login. Without internet the saved login is still used (offline), it is never dropped. */
+    suspend fun restore(): Boolean {
+        if (refreshToken() == null) return false
+        return when (refreshState()) {
+            1 -> true
+            0 -> false
+            else -> {
+                val id = prefs.getString("uid", null) ?: return false
+                userId = id; email = prefs.getString("uemail", "") ?: ""
+                true
+            }
+        }
+    }
+
+    // Last known license / profile / settings, so the app opens without internet.
+    fun cacheLicense(l: License) { prefs.edit().putString("c_lic", "${l.plan}|${l.startsAt}|${l.expiresAt}|${l.active}").apply() }
+    fun cachedLicense(): License? = try {
+        prefs.getString("c_lic", null)?.split("|")?.let { License(it[0], it[1].toLong(), it[2].toLong(), it[3].toBoolean()) }
+    } catch (e: Exception) { null }
+    fun cacheProfile(p: Profile?) { prefs.edit().putString("c_prof", p?.let { JSONObject().put("a", it.ownerName).put("b", it.phone).put("c", it.generatorName).put("d", it.governorate).put("e", it.area).toString() }).apply() }
+    fun cachedProfile(): Profile? = try {
+        prefs.getString("c_prof", null)?.let { JSONObject(it) }?.let { Profile(it.optString("a"), it.optString("b"), it.optString("c"), it.optString("d"), it.optString("e")) }
+    } catch (e: Exception) { null }
 
     /** [who] is an email address or a phone number. */
     suspend fun login(who: String, password: String) {

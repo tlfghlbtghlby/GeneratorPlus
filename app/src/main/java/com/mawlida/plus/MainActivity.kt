@@ -151,7 +151,10 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
         try {
             val settings = try { api.settings() } catch (e: Exception) { RemoteSettings() }
             if (settings.maintenance) { screen = Screen.Maintenance; return }
-            val license = api.myLicense()
+            var offline = false
+            val license = try { api.myLicense()?.also { api.cacheLicense(it) } } catch (e: ApiException) {
+                api.cachedLicense()?.also { offline = true } ?: throw e
+            }
             if (license == null) {
                 api.logout()
                 message = "هذا الحساب غير مخصص لهذا التطبيق"
@@ -160,7 +163,8 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             }
             // For an accountant this is the owner's license (read-only), so the accountant follows the owner's subscription.
             if (!license.isValid()) { screen = Screen.Locked(settings); return }
-            screen = Screen.Home(api.myProfile(), license, settings)
+            val profile = if (offline) api.cachedProfile() else try { api.myProfile().also { api.cacheProfile(it) } } catch (e: ApiException) { api.cachedProfile() }
+            screen = Screen.Home(profile, license, settings)
             scope.launch {
                 try { pushTokenOrNull()?.let { api.registerDevice(it) } } catch (e: Exception) { }
             }
