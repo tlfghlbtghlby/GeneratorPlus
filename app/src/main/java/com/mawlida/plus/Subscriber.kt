@@ -245,7 +245,6 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() }.take(10) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
                 label = { Text("مبلغ الدين") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
-            OutlinedTextField(house, { house = it.take(30) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), singleLine = true, label = { Text("رقم الدار (اختياري)") })
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), label = { Text("ملاحظة (اختياري)") })
             if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
             Button({
@@ -405,6 +404,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             FormField(phone, { phone = it }, "رقم الهاتف", "📞", number = true, max = 11, counter = true, phone = true)
             Text("تاريخ الاشتراك", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 4.dp))
             DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
+            FormField(house, { house = it }, "رقم الدار (اختياري)", "🏠", max = 30)
             FormField(note, { note = it }, "الملاحظات", "📝", max = 200, lines = 3)
             if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
             if (cur != null && !Me.accountant) TextButton({
