@@ -60,7 +60,8 @@ object LocalPrefs {
     fun setAccName(c: Context, v: String) = sp(c).edit().putString("acc_name", v).apply()
     fun autoSync(c: Context) = sp(c).getBoolean("auto_sync", true)
     fun setAutoSync(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_sync", v).apply()
-    fun autoPrint(c: Context) = sp(c).getBoolean("auto_print", false)
+    /** On by default as soon as a printer has been chosen, until the owner switches it off (or on) explicitly. */
+    fun autoPrint(c: Context) = if (sp(c).contains("auto_print")) sp(c).getBoolean("auto_print", false) else printer(c).isNotEmpty()
     fun setAutoPrint(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_print", v).apply()
     fun waOn(c: Context) = sp(c).getBoolean("wa_on", true)
     fun setWaOn(c: Context, v: Boolean) = sp(c).edit().putBoolean("wa_on", v).apply()

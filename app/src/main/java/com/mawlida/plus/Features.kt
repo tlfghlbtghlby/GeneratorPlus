@@ -213,6 +213,10 @@ fun OwnerShell(
         // Find out first whether this login works for an owner as an accountant.
         try {
             val info = api.myAccountantInfo()
+            try {
+                if (info != null) { val n = info.optString("name"); if (n.isNotBlank()) Me.names = Me.names + (Me.id to n) }
+                else { val arr = api.accountantLinks(); Me.names = Me.names + (0 until arr.length()).associate { arr.getJSONObject(it).getString("accountant_id") to arr.getJSONObject(it).optString("name") } }
+            } catch (e: Exception) { }
             val o = if (info != null && info.optBoolean("active", true)) info.getString("owner_id") else null
             if (o != accOwner) {
                 rolePrefs.edit().apply { if (o == null) remove("acc_" + api.userId) else putString("acc_" + api.userId, o) }.apply()
@@ -334,6 +338,23 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
         }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        if (b.boards.isNotEmpty()) {
+            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("🗂", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 6.dp))
+                    val all = view.boards.isEmpty()
+                    @Composable fun Tab(label: String, on: Boolean, click: () -> Unit) {
+                        Column(Modifier.clickable { click() }.padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(label, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            Box(Modifier.padding(top = 4.dp).height(3.dp).width(if (on) 36.dp else 0.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
+                        }
+                    }
+                    Tab("الكل", all) { view.boards = emptySet() }
+                    b.boards.forEach { bd -> Tab(bd.name, view.boards == setOf(bd.id)) { view.boards = setOf(bd.id) } }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(q, { q = it }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(20.dp),
                 placeholder = { Text("ابحث عن مشترك...") }, leadingIcon = { Text("🔍") })

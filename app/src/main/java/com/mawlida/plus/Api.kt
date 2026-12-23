@@ -53,6 +53,8 @@ object Me {
     /** Boards the accountant may see; empty means all of them. */
     var boardIds by androidx.compose.runtime.mutableStateOf(setOf<String>())
     fun can(k: String) = !accountant || k in perms
+    /** accountant id -> display name, so a receipt can say who took the money. */
+    var names by androidx.compose.runtime.mutableStateOf(mapOf<String, String>())
 }
 
 val ACC_PERMS = listOf(
