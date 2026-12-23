@@ -165,7 +165,7 @@ fun MainScreen(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit, onLogout:
             if (page != "home") {
                 TextButton({ page = "home" }) { Text("‹ رجوع", fontSize = 15.sp) }
             }
-            Text(when (page) { "send" -> "إرسال إشعار"; "settings" -> "الإعدادات"; else -> "الحسابات" },
+            Text(when (page) { "send" -> "إرسال إشعار"; "settings" -> "الإعدادات"; else -> "المولدات" },
                 Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
             if (page == "home") {
                 if (loading) CircularProgressIndicator(Modifier.size(22.dp).padding(end = 2.dp), strokeWidth = 2.dp)
