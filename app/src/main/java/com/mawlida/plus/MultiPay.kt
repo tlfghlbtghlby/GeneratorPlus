@@ -131,7 +131,7 @@ fun MultiPaySheet(s: SubscriberE, b: Book, debts: List<DebtRow>, dao: AppDao, sc
                         waives.forEach { dao.put(it) }
                         ActLog.add(ctx, "${kind.label} متعدد ${money(a)} من ${s.name} (${chosen.size} دين" + (if (made.isNotEmpty()) "، وصل ${receiptNoOf(now)}" else "") + (if (waived > 0) "، أُعفي ${money(waived)}" else "") + ")")
                         saved = made; after = debtAfter; waivedTotal = waived
-                        if (made.isNotEmpty() && LocalPrefs.autoPrint(ctx)) {
+                        if (made.isNotEmpty() && LocalPrefs.autoPrint(ctx) && LocalPrefs.printer(ctx).isNotEmpty()) {
                             val r = printText(ctx, multiReceiptText(ctx, b, s, made, debtAfter), qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
                             android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
                         }

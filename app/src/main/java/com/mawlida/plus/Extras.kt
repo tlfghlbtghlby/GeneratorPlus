@@ -545,7 +545,7 @@ suspend fun restoreBackup(ctx: Context, dao: AppDao, j: JSONObject): String {
 
 /** Prints the receipt right after a payment when the owner turned this on in the settings. */
 suspend fun autoPrintReceipt(ctx: Context, b: Book, s: SubscriberE, amount: Long, month: String) {
-    if (!LocalPrefs.autoPrint(ctx)) return
+    if (!LocalPrefs.autoPrint(ctx) || LocalPrefs.printer(ctx).isEmpty()) return
     val r = printText(ctx, receiptText(ctx, "مولدة بلس", s.name, money(amount), monthLabel(month),
         serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, month), debt = (b.debtTotal(s) - amount).coerceAtLeast(0)),
         qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })

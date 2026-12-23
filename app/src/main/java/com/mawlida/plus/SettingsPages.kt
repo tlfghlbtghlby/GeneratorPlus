@@ -113,6 +113,10 @@ fun PrinterPage(onBack: () -> Unit, onDesign: () -> Unit, scope: CoroutineScope)
                 (ctx as? android.app.Activity)?.requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 102)
             }
             ActionCard("🧾", "تصميم الوصل", "اختر ما يظهر في الوصل", "تغيير") { onDesign() }
+            var autoP by remember { mutableStateOf(LocalPrefs.autoPrint(ctx)) }
+            CheckCard("طباعة الوصل تلقائياً بعد التسديد", autoP) { autoP = it; LocalPrefs.setAutoPrint(ctx, it) }
+            Text("إذا أطفأتها يُسجَّل التسديد فقط، ويمكنك بعدها الطباعة أو إرسال الوصل على الوتساب من نافذة الوصل.", fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton({ scope.launch { status = printText(ctx, receiptText(ctx, "مولدة بلس", "اسم تجريبي", "10,000", "تجربة", 1, 5, 1000, 0)) } },
                 Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp)) { Text("طباعة تجريبية") }
             if (status.isNotEmpty()) Text(status, fontSize = 13.sp)
