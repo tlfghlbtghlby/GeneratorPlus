@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -212,8 +213,7 @@ fun SavedAccountsScreen(api: Api, onDone: () -> Unit, onOther: () -> Unit) {
 
             if (cur == null) {
                 gens.forEach { g ->
-                    Card(Modifier.fillMaxWidth().padding(vertical = 5.dp), shape = RoundedCornerShape(18.dp),
-                        onClick = { sel = g.owner }) {
+                    Card(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(18.dp)).clickable { sel = g.owner }, shape = RoundedCornerShape(18.dp)) {
                         Column(Modifier.padding(16.dp)) {
                             Text(g.name.ifBlank { "مولدة" }, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                             val place = listOf(g.gov, g.area).filter { it.isNotBlank() }.joinToString(" - ")
