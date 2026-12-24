@@ -350,6 +350,14 @@ fun StatCard(label: String, value: String, modifier: Modifier = Modifier, accent
 @Composable
 fun Screen2(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CompanyLogo()
+            Spacer(Modifier.weight(1f))
+            BadgedBox(badge = { if (unreadCount > 0) Badge { Text(unreadCount.toString()) } }) {
+                IconButton({ notesOpen = true }) { Text("🔔", fontSize = 24.sp) }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
         Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
         Spacer(Modifier.height(10.dp))
         content()
@@ -372,6 +380,11 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
     if (adding) { SubscriberFormPage(null, b, dao, scope, { adding = false }); return }
     val view = remember { SubView() }
     var viewSheet by remember { mutableStateOf(false) }
+    var notes by remember { mutableStateOf<List<Note>>(emptyList()) }
+    var notesOpen by remember { mutableStateOf(false) }
+    val installedAt = remember { installTime(ctxA) }
+    LaunchedEffect(Unit) { try { notes = Me.api?.notes()?.filter { it.at >= installedAt } ?: emptyList() } catch (e: Exception) { } }
+    val unreadCount = notes.count { !it.read }
     val stateOf = remember(b) { b.subs.associate { it.id to b.payState(it) } }
     val debtOf = remember(b) { b.subs.associate { it.id to b.debtTotal(it) } }
     val boardName = remember(b) { b.boards.associate { it.id to it.name } }
@@ -428,21 +441,19 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
             if (list.isEmpty()) Text("لا يوجد مشتركون بعد", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.fillMaxSize()) {
                 items(list, key = { it.id }) { s ->
-                    Row(Modifier.fillMaxWidth().border(0.5.dp, line).clickable { openId = s.id }.padding(vertical = 14.dp),
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).border(0.5.dp, line).clickable { openId = s.id },
                         verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(0.13f), contentAlignment = Alignment.Center) {
-                            Box(Modifier.background((stateOf[s.id] ?: PayState.PAID).color, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 3.dp)) {
-                                Text(s.serial.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
+                        Box(Modifier.weight(0.13f).fillMaxHeight().background((stateOf[s.id] ?: PayState.PAID).color), contentAlignment = Alignment.Center) {
+                            Text(s.serial.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(vertical = 14.dp))
                         }
-                        Text(s.name, Modifier.weight(0.47f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
+                        Text(s.name, Modifier.weight(0.47f).padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Text(s.amps.toString(), Modifier.weight(0.18f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(s.amps.toString(), Modifier.weight(0.18f).padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         if (s.token.isNotEmpty()) Text("مشاركة", Modifier.weight(0.22f).clickable {
                             shareText(ctxA, "رابط كشف حسابك ودفعاتك: " + STATEMENT_URL + s.token)
-                        }, textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.primary,
+                        }.padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.primary,
                             fontSize = 13.sp, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
-                        else Text("—", Modifier.weight(0.22f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        else Text("—", Modifier.weight(0.22f).padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                 }
             }
@@ -454,6 +465,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
     }
 
     if (viewSheet) SubViewSheet(view, b) { viewSheet = false }
+    if (notesOpen) Me.api?.let { a -> NotesDialog(a, notes, scope, onUpdate = { notes = it }) { notesOpen = false } }
     editing?.let { cur ->
         SubscriberDialog(cur, b.types, onClose = { editing = null },
             onDelete = { guard(ctxA, "حذف مشترك") { scope.launch { dao.deleteSubscriber(cur.id, System.currentTimeMillis()) }; ActLog.add(ctxA, "حذف مشترك: ${cur.name}") }; editing = null }
@@ -785,4 +797,18 @@ fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
         },
         confirmButton = { TextButton(onClose) { Text("إغلاق") } }
     )
+}
+
+
+/** Time this app was first installed on the phone: only notifications sent after it are shown. */
+fun installTime(c: android.content.Context): Long =
+    try { c.packageManager.getPackageInfo(c.packageName, 0).firstInstallTime } catch (e: Exception) { 0L }
+
+/** Company mark shown at the top right of the subscribers screen. */
+@Composable
+fun CompanyLogo() {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("شركة", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
+        Text("الفكر الحديث", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+    }
 }

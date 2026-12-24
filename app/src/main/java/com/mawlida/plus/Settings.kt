@@ -75,9 +75,6 @@ fun SettingsTab(
         }
         return
     }
-    var notes by remember { mutableStateOf<List<Note>>(emptyList()) }
-    LaunchedEffect(Unit) { try { notes = api.notes() } catch (e: Exception) { } }
-    val unread = notes.count { !it.read }
     val p = s.profile
     val plan = if (limited) "محاسب" else if (s.license.plan == "trial") "تجربة" else "فعّال"
 
@@ -159,7 +156,6 @@ fun SettingsTab(
         }
 
         SGroup("أخرى") {
-            SRow("🔔", "الإشعارات", if (unread > 0) "$unread جديد" else "") { dlg = "notes" }
             SRow("🌙", "المظهر", when (mode) { ThemeMode.SYSTEM -> "ثيم الجهاز"; ThemeMode.LIGHT -> "فاتح"; else -> "داكن" }) { dlg = "theme" }
             SRow("🔑", "تفاصيل اشتراك النظام", "${s.license.daysLeft()} يوماً") { page = "license" }
             SRow("📞", "الدعم الفني") { dlg = "support" }
@@ -177,7 +173,6 @@ fun SettingsTab(
     if (genSheet) GeneratorNameSheet { genSheet = false }
     when (dlg) {
         "bin" -> RecycleDialog(book, dao, scope) { dlg = "" }
-        "notes" -> NotesDialog(api, notes, scope, onUpdate = { notes = it }) { dlg = "" }
         "pass" -> ChangePasswordDialog(api) { dlg = "" }
         "theme" -> AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("المظهر") },
             text = {
