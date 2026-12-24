@@ -139,7 +139,7 @@ fun AccountantAddPage(api: Api, book: Book, scope: CoroutineScope, onBack: () ->
                 label = { Text("اسم المحاسب") }, singleLine = true)
             PhoneField(phone) { phone = it }
             PasswordFields(pw, pw2, { pw = it }, { pw2 = it })
-            Text("كلمة السر اختيارية: يدخل بها المحاسب مع رقم هاتفه، وبدونها يدخل بالرمز فقط. وفي الحالتين يبقى دخوله محفوظاً على جهازه.",
+            Text("رقم الهاتف وكلمة السر إجباريان: يدخل بهما المحاسب من شاشة الحسابات المحفوظة، ويبقى رمزه متاحاً للدخول من الواجهة الأولى.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("صلاحيات المحاسب", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
             CheckRow("تفعيل كمدير (كل الصلاحيات)", manager) { manager = it }
@@ -156,6 +156,8 @@ fun AccountantAddPage(api: Api, book: Book, scope: CoroutineScope, onBack: () ->
         Button({
             val e = when {
                 name.isBlank() -> "اكتب اسم المحاسب"
+                phone.isEmpty() -> "اكتب رقم هاتف المحاسب، فهو إجباري"
+                pw.isEmpty() -> "اكتب كلمة سر المحاسب، فهي إجبارية"
                 else -> checkPhonePass(phone, pw, pw2)
             }
             if (e != null) { err = e; return@Button }

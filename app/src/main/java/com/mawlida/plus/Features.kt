@@ -224,6 +224,20 @@ fun OwnerShell(
             try { OldPay.setMonths(ctx, api.myRetention().months) } catch (e: Exception) { }
         }
     }
+    // Remember this account on the phone so that signing out leads to the saved-accounts screen.
+    LaunchedEffect(api.userId, accOwner) {
+        val uid = api.userId ?: return@LaunchedEffect
+        try {
+            if (accOwner == null) {
+                SavedAccounts.rememberOwner(ctx, uid, s.profile, api.email)
+                val arr = api.accountantLinks()
+                SavedAccounts.setAccountants(ctx, uid, (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.optBoolean("active", true) }
+                    .map { SavedAcc(it.getString("accountant_id"), it.optString("name"), it.optString("phone")) })
+            } else {
+                SavedAccounts.rememberAccountant(ctx, accOwner!!, s.profile, uid, api.myAccountantInfo()?.optString("name") ?: "")
+            }
+        } catch (e: Exception) { }
+    }
     LaunchedEffect(db) {
         try {
             val t = System.currentTimeMillis() - 15L * 86_400_000L

@@ -137,6 +137,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 sealed class Screen {
     object Loading : Screen()
     object Auth : Screen()
+    object Saved : Screen()
     object Maintenance : Screen()
     data class Locked(val settings: RemoteSettings) : Screen()
     data class Home(val profile: Profile?, val license: License, val settings: RemoteSettings) : Screen()
@@ -147,6 +148,9 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
     var screen by remember { mutableStateOf<Screen>(Screen.Loading) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val appCtx = androidx.compose.ui.platform.LocalContext.current
+    fun loggedOutScreen(): Screen = if (SavedAccounts.all(appCtx).isNotEmpty()) Screen.Saved else Screen.Auth
+    BackHandler(enabled = screen == Screen.Auth && SavedAccounts.all(appCtx).isNotEmpty()) { screen = Screen.Saved }
 
     suspend fun enter() {
         try {
@@ -177,11 +181,11 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 
     suspend fun signOut() {
         try { pushTokenOrNull()?.let { api.unregisterDevice(it) } } catch (e: Exception) { }
-        api.logout(); message = ""; screen = Screen.Auth
+        api.logout(); message = ""; screen = loggedOutScreen()
     }
 
     LaunchedEffect(Unit) {
-        if (api.restore()) enter() else screen = Screen.Auth
+        if (api.restore()) enter() else screen = loggedOutScreen()
     }
 
     when (val s = screen) {
@@ -189,6 +193,7 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             CircularProgressIndicator()
         }
         Screen.Auth -> AuthScreen(api, message, onDone = { scope.launch { enter() } })
+        Screen.Saved -> SavedAccountsScreen(api, onDone = { scope.launch { screen = Screen.Loading; enter() } }, onOther = { screen = Screen.Auth })
         Screen.Maintenance -> NoticeScreen(
             "التطبيق في صيانة مؤقتة", "نعمل على تحسين الخدمة، يرجى المحاولة بعد قليل.",
             onRetry = { scope.launch { screen = Screen.Loading; enter() } }
@@ -276,6 +281,7 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
                 if (acc) {
                     val o = if (accMode == "code") api.accountantLogin(accCode) else api.accountantLoginPhone(accPhone, accPass)
                     ctxA.getSharedPreferences("gp_role", android.content.Context.MODE_PRIVATE).edit().putString("acc_" + api.userId, o).apply()
+                    if (accMode != "code") api.userId?.let { SavedAccounts.notePhone(ctxA, it, accPhone) }
                     onDone()
                 } else if (register) {
                     val ready = api.signUp(email, password,
