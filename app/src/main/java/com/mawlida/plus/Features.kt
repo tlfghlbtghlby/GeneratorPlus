@@ -1,5 +1,9 @@
 package com.mawlida.plus
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -820,9 +824,7 @@ fun installTime(c: android.content.Context): Long =
 
 /** Company mark shown at the top right of the subscribers screen. */
 @Composable
-fun CompanyLogo() {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("شركة", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
-        Text("الفكر الحديث", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-    }
+fun CompanyLogo(size: Dp = 52.dp) {
+    Image(painterResource(R.drawable.company_logo), contentDescription = "شركة الفكر الحديث",
+        modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)))
 }
