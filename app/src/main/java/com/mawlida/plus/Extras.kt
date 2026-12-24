@@ -73,6 +73,15 @@ object LocalPrefs {
     /** Which lines the receipt prints (all on by default). */
     fun rf(c: Context, k: String) = sp(c).getBoolean("rf_$k", true)
     fun setRf(c: Context, k: String, v: Boolean) = sp(c).edit().putBoolean("rf_$k", v).apply()
+    /** A short id that stays the same on this phone; printed on receipts so each device can be told apart. */
+    fun deviceId(c: Context): String {
+        sp(c).getString("device_id", null)?.let { return it }
+        val chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+        val r = java.util.Random()
+        val id = (1..12).map { chars[r.nextInt(chars.length)] }.joinToString("")
+        sp(c).edit().putString("device_id", id).apply()
+        return id
+    }
 }
 
 const val STATEMENT_URL = "https://generatorplus-statement.vercel.app/s?t="
@@ -244,29 +253,110 @@ fun pairedPrinters(): List<BluetoothDevice> = try {
     BluetoothAdapter.getDefaultAdapter()?.bondedDevices?.toList() ?: emptyList()
 } catch (e: Exception) { emptyList() }
 
-/** The app draws the receipt itself (Arabic text and the QR code) as a picture; the printer only prints that picture. */
+/** The app draws the receipt itself (Arabic text, boxes and the QR code) as a picture; the printer only prints that picture. */
 fun renderReceipt(ctx: Context, text: String, qr: String?, widthDots: Int): android.graphics.Bitmap {
     val pad = 12
-    val textW = widthDots - pad * 2
+    val innerW = widthDots - pad * 2
     val base = if (widthDots >= 560) 28f else 24f
     val normal = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textSize = base }
-    val big = android.text.TextPaint(normal).apply { textSize = base * 1.35f; typeface = android.graphics.Typeface.DEFAULT_BOLD }
-    val parts = ArrayList<Pair<android.text.StaticLayout?, Int>>() // layout or divider(null)
+    val bold = android.text.TextPaint(normal).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD }
+    val big = android.text.TextPaint(bold).apply { textSize = base * 1.35f }
+    val frame = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK; style = android.graphics.Paint.Style.STROKE; strokeWidth = 2.5f
+    }
+    val rtl = android.text.TextDirectionHeuristics.RTL
+    val sTART = android.text.Layout.Alignment.ALIGN_NORMAL     // right edge for Arabic
+    val eND = android.text.Layout.Alignment.ALIGN_OPPOSITE     // left edge for Arabic
+    val mID = android.text.Layout.Alignment.ALIGN_CENTER
+    fun lay(t: String, p: android.text.TextPaint, w: Int, al: android.text.Layout.Alignment) =
+        android.text.StaticLayout.Builder.obtain(t, 0, t.length, p, w.coerceAtLeast(20)).setAlignment(al).setTextDirection(rtl).build()
+    fun drawLay(c: android.graphics.Canvas, l: android.text.StaticLayout, x: Float, y: Float) { c.save(); c.translate(x, y); l.draw(c); c.restore() }
+    fun box(c: android.graphics.Canvas, y: Float, h: Int) {
+        c.drawRoundRect(android.graphics.RectF(pad.toFloat(), y, (widthDots - pad).toFloat(), y + h), 10f, 10f, frame)
+    }
+    val gap = 10
+    val ip = 8                       // padding inside a box
+    val bx = pad + ip                // text area inside a box
+    val bw = innerW - ip * 2
+    class Blk(val h: Int, val draw: (android.graphics.Canvas, Float) -> Unit)
+    val blocks = ArrayList<Blk>()
     val lines = text.split("\n")
-    var h = pad
-    var logoH = 0
-    lines.forEachIndexed { i, l ->
-        if (l == "[LOGO]") { val s = (widthDots * 0.42f).toInt(); logoH = s + 8; parts.add(null to -logoH); h += logoH }
-        else if (l.startsWith("---")) { parts.add(null to 10); h += 10 }
-        else if (l.isNotBlank()) {
-            val paint = if (i == 0) big else normal
-            val al = if (i == 0) android.text.Layout.Alignment.ALIGN_CENTER else android.text.Layout.Alignment.ALIGN_OPPOSITE
-            val sl = android.text.StaticLayout.Builder.obtain(l, 0, l.length, paint, textW)
-                .setAlignment(al).setTextDirection(android.text.TextDirectionHeuristics.RTL).build()
-            parts.add(sl to sl.height + 6); h += sl.height + 6
+    var i = 0
+    val marked = text.startsWith("[")
+    while (i < lines.size) {
+        val l = lines[i]
+        when {
+            l == "[LOGO]" -> {
+                val s = (widthDots * 0.42f).toInt()
+                blocks.add(Blk(s + 8) { c, y ->
+                    val src = android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.receipt_logo)
+                    if (src != null) c.drawBitmap(android.graphics.Bitmap.createScaledBitmap(src, s, s, true), (widthDots - s) / 2f, y + 4, null)
+                })
+            }
+            l.startsWith("[HEAD]") -> {
+                val s = (widthDots * 0.2f).toInt()
+                val t = lay(l.removePrefix("[HEAD]"), big, innerW - s - 12, mID)
+                blocks.add(Blk(maxOf(s, t.height) + 6) { c, y ->
+                    val src = android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.receipt_logo)
+                    if (src != null) c.drawBitmap(android.graphics.Bitmap.createScaledBitmap(src, s, s, true), (widthDots - pad - s).toFloat(), y, null)
+                    drawLay(c, t, pad.toFloat(), y + (maxOf(s, t.height) - t.height) / 2f)
+                })
+            }
+            l.startsWith("[BOX]") -> {
+                val t = lay(l.removePrefix("[BOX]"), big, bw, mID)
+                blocks.add(Blk(t.height + ip * 2) { c, y -> box(c, y, t.height + ip * 2); drawLay(c, t, bx.toFloat(), y + ip) })
+            }
+            l.startsWith("[RECV]") -> {
+                val (n, a) = l.removePrefix("[RECV]").split("|").let { it.getOrElse(0) { "" } to it.getOrElse(1) { "" } }
+                val t0 = lay("استلم من السيد", normal, bw, mID); val t1 = lay(n, big, bw, mID); val t2 = lay(a, big, bw, mID)
+                val h = t0.height + t1.height + t2.height + ip * 2 + 6
+                blocks.add(Blk(h) { c, y ->
+                    box(c, y, h)
+                    var yy = y + ip
+                    drawLay(c, t0, bx.toFloat(), yy); yy += t0.height + 2
+                    drawLay(c, t1, bx.toFloat(), yy); yy += t1.height + 2
+                    drawLay(c, t2, bx.toFloat(), yy)
+                })
+            }
+            l == "[ROWS]" -> {
+                val rows = ArrayList<Pair<android.text.StaticLayout, android.text.StaticLayout>>()
+                i++
+                while (i < lines.size && lines[i] != "[/ROWS]") {
+                    val (lb, vl) = lines[i].split("\t").let { it.getOrElse(0) { "" } to it.getOrElse(1) { "" } }
+                    val lw = android.text.StaticLayout.getDesiredWidth(lb, bold).toInt().plus(4).coerceAtMost((bw * 0.55f).toInt())
+                    rows.add(lay(lb, bold, lw, sTART) to lay(vl, normal, bw - lw - 12, eND))
+                    i++
+                }
+                val h = rows.sumOf { maxOf(it.first.height, it.second.height) + 8 } + ip * 2 - 4
+                blocks.add(Blk(h) { c, y ->
+                    box(c, y, h)
+                    var yy = y + ip
+                    rows.forEach { (a, b) ->
+                        drawLay(c, a, (bx + bw - a.width).toFloat(), yy)
+                        drawLay(c, b, bx.toFloat(), yy)
+                        yy += maxOf(a.height, b.height) + 8
+                    }
+                })
+            }
+            l == "[NOTE]" -> {
+                val sb = StringBuilder(); i++
+                while (i < lines.size && lines[i] != "[/NOTE]") { if (sb.isNotEmpty()) sb.append("\n"); sb.append(lines[i]); i++ }
+                val t = lay(sb.toString(), bold, bw, sTART)
+                blocks.add(Blk(t.height + ip * 2) { c, y -> box(c, y, t.height + ip * 2); drawLay(c, t, bx.toFloat(), y + ip) })
+            }
+            l.startsWith("---") -> blocks.add(Blk(10) { c, y ->
+                c.drawLine(pad.toFloat(), y + 5, (widthDots - pad).toFloat(), y + 5, android.graphics.Paint().apply { color = android.graphics.Color.BLACK; strokeWidth = 2f })
+            })
+            l.isNotBlank() -> {
+                val first = !marked && i == 0
+                val t = lay(l, if (first) big else normal, innerW, if (first) mID else sTART)
+                blocks.add(Blk(t.height + 2) { c, y -> drawLay(c, t, pad.toFloat(), y) })
+            }
         }
+        i++
     }
     var qrBmp: android.graphics.Bitmap? = null
+    var qrCap: android.text.StaticLayout? = null
     if (!qr.isNullOrEmpty()) {
         val side = minOf(widthDots - 2 * pad, 280)
         val m = com.google.zxing.qrcode.QRCodeWriter().encode(qr, com.google.zxing.BarcodeFormat.QR_CODE, side, side,
@@ -274,27 +364,19 @@ fun renderReceipt(ctx: Context, text: String, qr: String?, widthDots: Int): andr
         qrBmp = android.graphics.Bitmap.createBitmap(m.width, m.height, android.graphics.Bitmap.Config.ARGB_8888).also { bm ->
             for (x in 0 until m.width) for (y in 0 until m.height) bm.setPixel(x, y, if (m[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
         }
-        h += qrBmp.height + 16
+        qrCap = lay("امسح الرمز لعرض كشف حسابك", normal, innerW, mID)
     }
-    h += pad + 40
+    // Plenty of white space after the last line so the cutter never slices through the QR code.
+    val tail = 170
+    val h = pad + blocks.sumOf { it.h + gap } + (qrBmp?.let { it.height + 12 + (qrCap?.height ?: 0) } ?: 0) + tail
     val bmp = android.graphics.Bitmap.createBitmap(widthDots, h, android.graphics.Bitmap.Config.ARGB_8888)
     val c = android.graphics.Canvas(bmp); c.drawColor(android.graphics.Color.WHITE)
     var y = pad.toFloat()
-    for ((sl, step) in parts) {
-        if (sl == null && step < 0) {
-            val side = (widthDots * 0.42f).toInt()
-            val src = android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.receipt_logo)
-            if (src != null) c.drawBitmap(android.graphics.Bitmap.createScaledBitmap(src, side, side, true), (widthDots - side) / 2f, y + 4, null)
-            y += -step
-            continue
-        }
-        if (sl == null) {
-            val ln = android.graphics.Paint().apply { color = android.graphics.Color.BLACK; strokeWidth = 2f }
-            c.drawLine(pad.toFloat(), y + 5, (widthDots - pad).toFloat(), y + 5, ln)
-        } else { c.save(); c.translate(pad.toFloat(), y); sl.draw(c); c.restore() }
-        y += step
+    blocks.forEach { it.draw(c, y); y += it.h + gap }
+    qrBmp?.let {
+        c.drawBitmap(it, (widthDots - it.width) / 2f, y + 4, null); y += it.height + 12
+        qrCap?.let { cap -> drawLay(c, cap, pad.toFloat(), y) }
     }
-    qrBmp?.let { c.drawBitmap(it, (widthDots - it.width) / 2f, y + 8, null) }
     return bmp
 }
 
@@ -337,7 +419,7 @@ suspend fun printText(ctx: Context, text: String, qr: String? = null): String = 
             o.write(byteArrayOf(0x1B, 0x40))
             o.write(byteArrayOf(0x1B, 0x61, 1))
             o.write(rasterBytes(bmp))
-            o.write(byteArrayOf(0x1B, 0x64, 3))
+            o.write(byteArrayOf(0x1B, 0x64, 6))
             o.flush()
         }
         Thread.sleep(500)
@@ -346,38 +428,55 @@ suspend fun printText(ctx: Context, text: String, qr: String? = null): String = 
     } catch (e: Exception) { "تعذرت الطباعة، تأكد من تشغيل الطابعة وإقرانها" }
 }
 
+private fun rcDate(t: Long) = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date(t))
+private fun rcTime(t: Long): String {
+    val c = java.util.Calendar.getInstance().apply { timeInMillis = t }
+    val h = c.get(java.util.Calendar.HOUR).let { if (it == 0) 12 else it }
+    return String.format(java.util.Locale.US, "%02d:%02d %s", h, c.get(java.util.Calendar.MINUTE), if (c.get(java.util.Calendar.AM_PM) == java.util.Calendar.PM) "م" else "ص")
+}
+
 fun receiptText(
     ctx: Context, shop: String, name: String, amount: String, month: String,
     serial: Int = 0, amps: Int = 0, ampPrice: Long = 0, debt: Long = -1,
     items: List<Pair<String, String>> = emptyList(), receiptNo: String = "",
-    sub: SubscriberE? = null, book: Book? = null
+    sub: SubscriberE? = null, book: Book? = null,
+    at: Long = System.currentTimeMillis(), payType: String = "", acct: String = ""
 ): String {
     val gen = LocalPrefs.gen(ctx).ifBlank { shop }
-    val title = "نظام مولدة بلس"
-    val w = when (LocalPrefs.paper(ctx)) { "80" -> 48; "48" -> 26; else -> 32 }
-    val line = "-".repeat(w)
-    val sb = StringBuilder("$title\n[LOGO]\n$line\n")
-    if (LocalPrefs.rf(ctx, "gen") && gen.isNotBlank()) sb.append("المولدة: $gen\n")
-    sb.append("المشترك: $name\n")
+    val sb = StringBuilder("[HEAD]نظام مولدة بلس\n")
+    if (LocalPrefs.rf(ctx, "gen") && gen.isNotBlank()) sb.append("[BOX]$gen\n")
+    sb.append("[RECV]$name|$amount\n[ROWS]\n")
+    fun row(l: String, v: String) { sb.append(l).append('\t').append(v).append('\n') }
     if (sub != null && book != null) {
-        book.boards.firstOrNull { it.id == sub.boardId }?.let { if (LocalPrefs.rf(ctx, "board")) sb.append("البورد: ${it.name}\n") }
-        book.fuses.firstOrNull { it.id == sub.fuseId }?.let { if (LocalPrefs.rf(ctx, "fuse")) sb.append("الفيز: ${it.name}\n") }
+        book.boards.firstOrNull { it.id == sub.boardId }?.let { if (LocalPrefs.rf(ctx, "board")) row("البورد", it.name) }
+        book.fuses.firstOrNull { it.id == sub.fuseId }?.let { if (LocalPrefs.rf(ctx, "fuse")) row("الفيز", it.name) }
+        if (LocalPrefs.rf(ctx, "type")) book.typeName(sub).takeIf { it != "—" }?.let { row("الاشتراك", it) }
     }
-    if (serial > 0 && LocalPrefs.rf(ctx, "serial")) sb.append("رقم الجوزة: $serial\n")
-    if (sub != null && sub.houseNumber.isNotBlank() && LocalPrefs.rf(ctx, "house")) sb.append("رقم الدار: ${sub.houseNumber}\n")
-    if (amps > 0 && LocalPrefs.rf(ctx, "amps")) sb.append("عدد الأمبيرات: $amps\n")
-    if (ampPrice > 0 && LocalPrefs.rf(ctx, "price")) sb.append("سعر الأمبير: ${money(ampPrice)}\n")
-    if (receiptNo.isNotBlank()) sb.append("رقم الوصل: $receiptNo\n")
-    if (items.isNotEmpty()) {
-        sb.append("المسدَّد في هذا الوصل:\n")
-        items.forEach { (l, a) -> sb.append(" • $l: $a\n") }
-    } else if (LocalPrefs.rf(ctx, "month")) sb.append("شهر التسديد: $month\n")
-    if (LocalPrefs.rf(ctx, "amount")) sb.append("المبلغ المسدد: $amount\n")
-    if (debt >= 0 && LocalPrefs.rf(ctx, "debt")) sb.append("الديون المستحقة: ${money(debt)}\n")
-    val acc = LocalPrefs.accName(ctx)
-    if (acc.isNotBlank() && LocalPrefs.rf(ctx, "acct")) sb.append("المحاسب: $acc\n")
-    sb.append(line).append("\n")
-    if (LocalPrefs.rf(ctx, "note") && LocalPrefs.receiptFooter(ctx).isNotBlank()) sb.append(LocalPrefs.receiptFooter(ctx)).append("\n")
+    if (serial > 0 && LocalPrefs.rf(ctx, "serial")) row("رقم الجوزة", serial.toString())
+    if (sub != null && sub.houseNumber.isNotBlank() && LocalPrefs.rf(ctx, "house")) row("رقم الدار", sub.houseNumber)
+    if (amps > 0 && LocalPrefs.rf(ctx, "amps")) row("عدد الأمبيرات", amps.toString())
+    if (ampPrice > 0 && LocalPrefs.rf(ctx, "price")) row("سعر الأمبير", money(ampPrice))
+    if (LocalPrefs.rf(ctx, "paytype")) row("نوع التسديد", payType.ifBlank { if (debt > 0) "تسديد جزئي" else "تسديد كامل" })
+    if (LocalPrefs.rf(ctx, "method")) row("طريقة الدفع", "نقداً")
+    if (LocalPrefs.rf(ctx, "amount")) row("المبلغ الكلي", amount)
+    if (items.isNotEmpty()) items.forEach { (l, a) -> row("• $l", a) }
+    else if (LocalPrefs.rf(ctx, "month") && month.isNotBlank()) row("شهر التسديد", month)
+    if (debt >= 0 && LocalPrefs.rf(ctx, "debt")) row("الديون المستحقة", money(debt))
+    val who = acct.ifBlank { LocalPrefs.accName(ctx) }
+    if (who.isNotBlank() && LocalPrefs.rf(ctx, "acct")) row("المحاسب", who)
+    if (LocalPrefs.rf(ctx, "date")) row("تاريخ التسديد", rcDate(at))
+    if (LocalPrefs.rf(ctx, "time")) row("وقت التسديد", rcTime(at))
+    if (LocalPrefs.rf(ctx, "device")) row("معرف الجهاز", LocalPrefs.deviceId(ctx))
+    if (LocalPrefs.rf(ctx, "no")) row("رقم الوصل", receiptNo.ifBlank { receiptNoOf(at) })
+    sb.append("[/ROWS]\n")
+    val foot = LocalPrefs.receiptFooter(ctx)
+    val phone = try { Me.api?.cachedProfile()?.phone ?: "" } catch (e: Exception) { "" }
+    if (LocalPrefs.rf(ctx, "note") && (foot.isNotBlank() || phone.isNotBlank())) {
+        sb.append("[NOTE]\n")
+        if (foot.isNotBlank()) sb.append(foot).append('\n')
+        if (phone.isNotBlank()) sb.append("رقم صاحب المولدة: $phone\n")
+        sb.append("[/NOTE]\n")
+    }
     return sb.toString()
 }
 

@@ -140,7 +140,8 @@ fun ReceiptDesignPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     BackHandler { onBack() }
     val keys = listOf("board" to "كتابة اسم البورد", "fuse" to "كتابة اسم الفيز", "gen" to "كتابة اسم المولدة", "amount" to "المبلغ الكلي", "debt" to "الديون المستحقة", "serial" to "رقم الجوزة", "house" to "رقم الدار",
-        "amps" to "عدد الأمبيرات", "price" to "سعر الأمبير", "month" to "شهر التسديد", "acct" to "اسم المحاسب", "note" to "ملاحظة")
+        "type" to "نوع الاشتراك", "amps" to "عدد الأمبيرات", "price" to "سعر الأمبير", "paytype" to "نوع التسديد", "method" to "طريقة الدفع", "month" to "شهر التسديد", "acct" to "اسم المحاسب",
+        "date" to "تاريخ التسديد", "time" to "وقت التسديد", "device" to "معرف الجهاز", "no" to "رقم الوصل", "note" to "ملاحظة ورقم الهاتف")
     val st = remember { mutableStateMapOf<String, Boolean>().apply { keys.forEach { (k, _) -> put(k, LocalPrefs.rf(ctx, k)) } } }
     var note by remember { mutableStateOf(LocalPrefs.receiptFooter(ctx)) }
     var acc by remember { mutableStateOf(LocalPrefs.accName(ctx)) }
