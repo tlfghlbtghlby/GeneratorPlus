@@ -432,6 +432,12 @@ class Api(private val appCtx: Context) {
             o.optString("governorate"), o.optString("area"))
     }
 
+    /** Keeps the name that appears on subscriber statement links in step with the name set on the phone. */
+    suspend fun setGeneratorName(name: String) {
+        val id = userId ?: return
+        call("PATCH", rest("profiles?owner_id=eq.$id"), JSONObject().put("generator_name", name).toString(), prefer = "return=minimal")
+    }
+
     suspend fun myLicense(): License? {
         val a = JSONArray(call("GET", rest("licenses?select=plan,starts_at,expires_at,active")))
         if (a.length() == 0) return null

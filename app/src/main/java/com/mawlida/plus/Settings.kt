@@ -54,6 +54,12 @@ fun SettingsTab(
     LaunchedEffect(s.profile?.generatorName) {
         if (LocalPrefs.gen(ctx).isBlank() && !s.profile?.generatorName.isNullOrBlank()) LocalPrefs.setGen(ctx, s.profile!!.generatorName)
     }
+    LaunchedEffect(s.profile?.generatorName) {
+        val local = LocalPrefs.gen(ctx).trim()
+        if (!limited && !Me.accountant && local.isNotEmpty() && s.profile != null && local != s.profile?.generatorName) {
+            try { Me.api?.setGeneratorName(local) } catch (_: Exception) { }
+        }
+    }
     when (page) {
         "printer" -> { PrinterPage({ page = "" }, { page = "design" }, scope); return }
         "design" -> { ReceiptDesignPage { page = "printer" }; return }

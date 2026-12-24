@@ -65,11 +65,17 @@ private fun ChoiceSheet(title: String, options: List<Pair<String, String>>, sele
 fun GeneratorNameSheet(onClose: () -> Unit) {
     val ctx = LocalContext.current
     var v by remember { mutableStateOf(LocalPrefs.gen(ctx)) }
+    val sc = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("اسم المولدة", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             OutlinedTextField(v, { v = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), singleLine = true, placeholder = { Text("اسم المولدة") })
-            SaveButton { LocalPrefs.setGen(ctx, v.trim()); onClose() }
+            SaveButton {
+                val n = v.trim()
+                LocalPrefs.setGen(ctx, n)
+                if (!Me.accountant && n.isNotEmpty()) sc.launch { try { Me.api?.setGeneratorName(n) } catch (_: Exception) { } }
+                onClose()
+            }
         }
     }
 }
