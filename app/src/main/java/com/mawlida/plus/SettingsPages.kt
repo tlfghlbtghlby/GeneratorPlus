@@ -5,6 +5,8 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -90,6 +92,7 @@ fun PrinterPage(onBack: () -> Unit, onDesign: () -> Unit, scope: CoroutineScope)
     var granted by remember { mutableStateOf(true) }
     var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }
+    var preview by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val ob = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++ }
@@ -125,8 +128,24 @@ fun PrinterPage(onBack: () -> Unit, onDesign: () -> Unit, scope: CoroutineScope)
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton({ scope.launch { status = printText(ctx, receiptText(ctx, "مولدة بلس", "اسم تجريبي", "10,000", "تجربة", 1, 5, 1000, 0)) } },
                 Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp)) { Text("طباعة تجريبية") }
+            OutlinedButton({
+                val w = when (LocalPrefs.paper(ctx)) { "80" -> 576; "48" -> 320; else -> 384 }
+                val t = receiptText(ctx, "مولدة بلس", "اسم تجريبي", "24,000 د.ع", "12/2026", 1, 3, 8000, 0,
+                    boardName = "بورد تجريبي", typeName = "اشتراك افتراضي")
+                preview = renderReceipt(ctx, t, STATEMENT_URL + "00000000-0000-0000-0000-000000000000", w)
+            }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp)) { Text("معاينة الوصل") }
             if (status.isNotEmpty()) Text(status, fontSize = 13.sp)
             Spacer(Modifier.height(16.dp))
+        }
+    }
+    preview?.let { bm ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { preview = null }) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(12.dp)).padding(8.dp)) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    androidx.compose.foundation.Image(bm.asImageBitmap(), null, Modifier.fillMaxWidth(), contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
+                }
+                TextButton({ preview = null }, Modifier.fillMaxWidth()) { Text("إغلاق") }
+            }
         }
     }
     if (sheet == "via") ChoiceSheet("طباعة عن طريق", listOf("bt" to "بلوتوث", "usb" to "USB (قريباً)", "wifi" to "Wifi (قريباً)"), "bt",

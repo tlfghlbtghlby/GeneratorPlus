@@ -440,7 +440,8 @@ fun receiptText(
     serial: Int = 0, amps: Int = 0, ampPrice: Long = 0, debt: Long = -1,
     items: List<Pair<String, String>> = emptyList(), receiptNo: String = "",
     sub: SubscriberE? = null, book: Book? = null,
-    at: Long = System.currentTimeMillis(), payType: String = "", acct: String = ""
+    at: Long = System.currentTimeMillis(), payType: String = "", acct: String = "",
+    boardName: String = "", typeName: String = ""
 ): String {
     val gen = LocalPrefs.gen(ctx).ifBlank { shop }
     val sb = StringBuilder("[HEAD]نظام مولدة بلس\n")
@@ -451,6 +452,10 @@ fun receiptText(
         book.boards.firstOrNull { it.id == sub.boardId }?.let { if (LocalPrefs.rf(ctx, "board")) row("البورد", it.name) }
         book.fuses.firstOrNull { it.id == sub.fuseId }?.let { if (LocalPrefs.rf(ctx, "fuse")) row("الفيز", it.name) }
         if (LocalPrefs.rf(ctx, "type")) book.typeName(sub).takeIf { it != "—" }?.let { row("الاشتراك", it) }
+    }
+    if (sub == null) {
+        if (boardName.isNotBlank() && LocalPrefs.rf(ctx, "board")) row("البورد", boardName)
+        if (typeName.isNotBlank() && LocalPrefs.rf(ctx, "type")) row("الاشتراك", typeName)
     }
     if (serial > 0 && LocalPrefs.rf(ctx, "serial")) row("رقم الجوزة", serial.toString())
     if (sub != null && sub.houseNumber.isNotBlank() && LocalPrefs.rf(ctx, "house")) row("رقم الدار", sub.houseNumber)
