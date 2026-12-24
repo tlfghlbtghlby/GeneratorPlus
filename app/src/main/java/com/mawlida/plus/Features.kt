@@ -350,14 +350,6 @@ fun StatCard(label: String, value: String, modifier: Modifier = Modifier, accent
 @Composable
 fun Screen2(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            CompanyLogo()
-            Spacer(Modifier.weight(1f))
-            BadgedBox(badge = { if (unreadCount > 0) Badge { Text(unreadCount.toString()) } }) {
-                IconButton({ notesOpen = true }) { Text("🔔", fontSize = 24.sp) }
-            }
-        }
-        Spacer(Modifier.height(4.dp))
         Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
         Spacer(Modifier.height(10.dp))
         content()
@@ -403,6 +395,14 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
         }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CompanyLogo()
+            Spacer(Modifier.weight(1f))
+            BadgedBox(badge = { if (unreadCount > 0) Badge { Text(unreadCount.toString()) } }) {
+                IconButton({ notesOpen = true }) { Text("🔔", fontSize = 24.sp) }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
         if (b.boards.isNotEmpty()) {
             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
