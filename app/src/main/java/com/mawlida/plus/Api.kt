@@ -86,6 +86,9 @@ class Api(private val appCtx: Context) {
         set(v) { field = v; syncMe() }
     var email: String = ""
 
+    /** Server time minus phone time, in ms (learned from every reply). */
+    @Volatile var clockOffset: Long = 0L
+
     private suspend fun raw(
         method: String, url: String, body: String? = null, auth: Boolean = true, prefer: String? = null
     ): Pair<Int, String> = withContext(Dispatchers.IO) {
@@ -100,7 +103,14 @@ class Api(private val appCtx: Context) {
         }
         b.method(method, rb)
         try {
-            http.newCall(b.build()).execute().use { r -> Pair(r.code, r.body?.string().orEmpty()) }
+            http.newCall(b.build()).execute().use { r ->
+                // Learn how far this phone's clock is from the server's, so edit times can be compared fairly.
+                r.header("Date")?.let { d -> try {
+                    val f = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
+                    f.parse(d)?.time?.let { srv -> clockOffset = srv - System.currentTimeMillis() }
+                } catch (e: Exception) { } }
+                Pair(r.code, r.body?.string().orEmpty())
+            }
         } catch (e: IOException) {
             throw ApiException("تعذر الاتصال بالإنترنت")
         }
@@ -246,6 +256,12 @@ class Api(private val appCtx: Context) {
 
     suspend fun patchRow(table: String, id: String, fields: JSONObject) {
         call("PATCH", rest("$table?id=eq.$id"), fields.toString(), prefer = "return=minimal")
+    }
+
+    /** Updates the row only if the stored edit is not newer than ours. False means someone's newer edit was kept. */
+    suspend fun patchRowIfNewer(table: String, id: String, fields: JSONObject, editedIso: String): Boolean {
+        val r = call("PATCH", rest("$table?id=eq.$id&or=(edited_at.is.null,edited_at.lte.$editedIso)"), fields.toString(), prefer = "return=representation")
+        return JSONArray(r.ifBlank { "[]" }).length() > 0
     }
 
     fun parseServerTime(s: String): Long = parseTime(s)

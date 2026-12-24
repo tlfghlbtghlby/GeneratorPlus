@@ -46,6 +46,35 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         return f.format(ms)
     }
 
+    /** Phone edit time expressed in server time, never in the future. */
+    private fun editMs(local: Long) = minOf(local + api.clockOffset, System.currentTimeMillis() + api.clockOffset)
+
+    /** When the row was last edited on the server side (older rows without it fall back to the write time). */
+    private fun srvEdit(o: JSONObject): Long =
+        api.parseServerTime(if (o.isNull("edited_at") || !o.has("edited_at")) o.getString("updated_at") else o.getString("edited_at"))
+
+    /** Edit time written to the phone's own clock terms. */
+    private fun editTime(o: JSONObject): Long = srvEdit(o) - api.clockOffset
+
+    /** A change waiting on this phone beats the server copy only if it was made later. */
+    private fun localWins(dirty: Boolean?, localUpdated: Long, o: JSONObject) = dirty == true && localUpdated + api.clockOffset >= srvEdit(o)
+
+    private suspend fun insertEd(table: String, updatedAt: Long, row: JSONObject) = api.insertRow(table, row.put("edited_at", iso(editMs(updatedAt))))
+
+    private suspend fun patchNew(table: String, id: String, updatedAt: Long, fields: JSONObject): Boolean {
+        val e = iso(editMs(updatedAt))
+        val ok = api.patchRowIfNewer(table, id, fields.put("edited_at", e), e)
+        if (!ok) rewind(table, updatedAt)   // a newer edit exists in the cloud: fetch it again
+        return ok
+    }
+
+    private fun rewind(table: String, updatedAt: Long) {
+        val key = "cursor_$table"
+        val back = iso(editMs(updatedAt) - 10 * 60_000L)
+        val cur = prefs.getString(key, null)
+        if (cur == null || api.parseServerTime(cur) > api.parseServerTime(back)) prefs.edit().putString(key, back).apply()
+    }
+
     private fun isoOrNull(ms: Long?): Any = if (ms == null) JSONObject.NULL else iso(ms)
 
     suspend fun run(force: Boolean = false) {
@@ -53,9 +82,9 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         try {
             state.value = SyncState(true, state.value.lastOk, "")
             if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts(); dao.resetOpsAttempts(); dao.resetAmpAttempts(); dao.resetDebtAttempts(); dao.resetBoardAttempts(); dao.resetFuseAttempts() }
+            pull()
             push()
             pushMore()
-            pull()
             try { pullPurged() } catch (e: ApiException) { if (offline(e)) throw e }
             val now = System.currentTimeMillis()
             prefs.edit().putLong("lastOk", now).apply()
@@ -73,22 +102,22 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     private suspend fun push() {
         val owner = owner0 ?: return
         for (t in dao.dirtyTypes(MAX_TRIES)) try {
-            if (!t.pushed) api.insertRow("sub_types", JSONObject().put("id", t.id).put("owner_id", owner)
+            if (!t.pushed) insertEd("sub_types", t.updatedAt, JSONObject().put("id", t.id).put("owner_id", owner)
                 .put("name", t.name).put("amp_price", t.ampPrice))
-            api.patchRow("sub_types", t.id, JSONObject().put("name", t.name).put("amp_price", t.ampPrice)
+            patchNew("sub_types", t.id, t.updatedAt, JSONObject().put("name", t.name).put("amp_price", t.ampPrice)
                 .put("deleted_at", isoOrNull(t.deletedAt)))
             dao.typePushed(t.id); dao.typeClean(t.id, t.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.typeFail(t.id) }
 
         for (bd in dao.dirtyBoards(MAX_TRIES)) try {
-            if (!bd.pushed) api.insertRow("boards", JSONObject().put("id", bd.id).put("owner_id", owner).put("name", bd.name))
-            api.patchRow("boards", bd.id, JSONObject().put("name", bd.name).put("deleted_at", isoOrNull(bd.deletedAt)))
+            if (!bd.pushed) insertEd("boards", bd.updatedAt, JSONObject().put("id", bd.id).put("owner_id", owner).put("name", bd.name))
+            patchNew("boards", bd.id, bd.updatedAt, JSONObject().put("name", bd.name).put("deleted_at", isoOrNull(bd.deletedAt)))
             dao.boardPushed(bd.id); dao.boardClean(bd.id, bd.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.boardFail(bd.id) }
 
         for (fz in dao.dirtyFuses(MAX_TRIES)) try {
-            if (!fz.pushed) api.insertRow("fuses", JSONObject().put("id", fz.id).put("owner_id", owner).put("board_id", fz.boardId).put("name", fz.name))
-            api.patchRow("fuses", fz.id, JSONObject().put("name", fz.name).put("board_id", fz.boardId).put("deleted_at", isoOrNull(fz.deletedAt)))
+            if (!fz.pushed) insertEd("fuses", fz.updatedAt, JSONObject().put("id", fz.id).put("owner_id", owner).put("board_id", fz.boardId).put("name", fz.name))
+            patchNew("fuses", fz.id, fz.updatedAt, JSONObject().put("name", fz.name).put("board_id", fz.boardId).put("deleted_at", isoOrNull(fz.deletedAt)))
             dao.fusePushed(fz.id); dao.fuseClean(fz.id, fz.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.fuseFail(fz.id) }
 
@@ -100,8 +129,8 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
                 .put("fuse_id", if (s.fuseId.isEmpty()) JSONObject.NULL else s.fuseId)
                 .put("fixed_amount", s.fixedAmount).put("gift_amps", s.giftAmps).put("is_free", s.isFree).put("house_number", s.houseNumber)
                 .put("deleted_at", isoOrNull(s.deletedAt))
-            if (!s.pushed) api.insertRow("subscribers", JSONObject(mutable.toString()).put("id", s.id).put("owner_id", owner))
-            api.patchRow("subscribers", s.id, mutable)
+            if (!s.pushed) insertEd("subscribers", s.updatedAt, JSONObject(mutable.toString()).put("id", s.id).put("owner_id", owner))
+            patchNew("subscribers", s.id, s.updatedAt, mutable)
             dao.subPushed(s.id); dao.subClean(s.id, s.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.subFail(s.id) }
 
@@ -132,17 +161,17 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (x: ApiException) { if (offline(x)) throw x; dao.opsFail(e.id) }
 
         for (a in dao.dirtyDebts(MAX_TRIES)) try {
-            if (!a.pushed) api.insertRow("manual_debts", JSONObject().put("id", a.id).put("owner_id", owner)
+            if (!a.pushed) insertEd("manual_debts", a.updatedAt, JSONObject().put("id", a.id).put("owner_id", owner)
                 .put("subscriber_id", a.subscriberId).put("amount", a.amount).put("due_date", a.date).put("note", a.note))
-            api.patchRow("manual_debts", a.id, JSONObject().put("amount", a.amount).put("due_date", a.date).put("note", a.note)
+            patchNew("manual_debts", a.id, a.updatedAt, JSONObject().put("amount", a.amount).put("due_date", a.date).put("note", a.note)
                 .put("deleted_at", isoOrNull(a.deletedAt)))
             dao.debtPushed(a.id); dao.debtClean(a.id, a.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.debtFail(a.id) }
 
         for (a in dao.dirtyAmp(MAX_TRIES)) try {
-            if (!a.pushed) api.insertRow("amp_prices", JSONObject().put("id", a.id).put("owner_id", owner)
+            if (!a.pushed) insertEd("amp_prices", a.updatedAt, JSONObject().put("id", a.id).put("owner_id", owner)
                 .put("sub_type_id", a.typeId).put("month", fullDate(a.month)).put("price", a.price))
-            api.patchRow("amp_prices", a.id, JSONObject().put("price", a.price).put("month", fullDate(a.month))
+            patchNew("amp_prices", a.id, a.updatedAt, JSONObject().put("price", a.price).put("month", fullDate(a.month))
                 .put("deleted_at", isoOrNull(a.deletedAt)))
             dao.ampPushed(a.id); dao.ampClean(a.id, a.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.ampFail(a.id) }
@@ -202,28 +231,28 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     private suspend fun pull() {
         pullTable("sub_types") { o ->
             val id = o.getString("id")
-            if (dao.getType(id)?.dirty == true) return@pullTable
+            dao.getType(id)?.let { l -> if (localWins(l.dirty, l.updatedAt, o)) return@pullTable }
             dao.put(SubTypeE(id, o.getString("name"), o.optDouble("amp_price", 0.0).toLong(),
-                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+                editTime(o), del(o), false, true, 0))
         }
         pullTable("boards") { o ->
             val id = o.getString("id")
-            if (dao.getBoard(id)?.dirty == true) return@pullTable
-            dao.put(BoardE(id, o.getString("name"), api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+            dao.getBoard(id)?.let { l -> if (localWins(l.dirty, l.updatedAt, o)) return@pullTable }
+            dao.put(BoardE(id, o.getString("name"), editTime(o), del(o), false, true, 0))
         }
         pullTable("fuses") { o ->
             val id = o.getString("id")
-            if (dao.getFuse(id)?.dirty == true) return@pullTable
-            dao.put(FuseE(id, o.getString("board_id"), o.getString("name"), api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+            dao.getFuse(id)?.let { l -> if (localWins(l.dirty, l.updatedAt, o)) return@pullTable }
+            dao.put(FuseE(id, o.getString("board_id"), o.getString("name"), editTime(o), del(o), false, true, 0))
         }
         pullTable("subscribers") { o ->
             val id = o.getString("id")
-            if (dao.getSub(id)?.dirty == true) return@pullTable
+            dao.getSub(id)?.let { l -> if (localWins(l.dirty, l.updatedAt, o)) return@pullTable }
             dao.put(SubscriberE(id, o.optInt("serial", 0), o.getString("name"), o.optString("phone", ""),
                 Math.round(o.optDouble("amps", 0.0)).toInt(),
                 if (o.isNull("sub_type_id")) "" else o.getString("sub_type_id"),
                 o.optString("notes", ""), api.parseServerTime(o.getString("created_at")),
-                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0, o.optString("public_token", ""),
+                editTime(o), del(o), false, true, 0, o.optString("public_token", ""),
                 if (o.isNull("board_id")) "" else o.getString("board_id"), if (o.isNull("fuse_id")) "" else o.getString("fuse_id"),
                 o.optLong("fixed_amount", 0), o.optInt("gift_amps", 0), o.optBoolean("is_free", false), o.optString("house_number", "")))
         }
@@ -251,15 +280,15 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         }
         pullTable("manual_debts") { o ->
             val id = o.getString("id")
-            if (dao.getDebt(id)?.dirty == true) return@pullTable
+            dao.getDebt(id)?.let { l -> if (localWins(l.dirty, l.updatedAt, o)) return@pullTable }
             dao.put(DebtE(id, o.getString("subscriber_id"), o.optDouble("amount", 0.0).toLong(), o.getString("due_date"), o.optString("note", ""),
-                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+                editTime(o), del(o), false, true, 0))
         }
         pullTable("amp_prices") { o ->
             val id = o.getString("id")
-            if (dao.getAmp(id)?.dirty == true) return@pullTable
+            dao.getAmp(id)?.let { l -> if (localWins(l.dirty, l.updatedAt, o)) return@pullTable }
             dao.put(AmpPriceE(id, o.getString("sub_type_id"), o.getString("month").take(10), o.optDouble("price", 0.0).toLong(),
-                api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
+                editTime(o), del(o), false, true, 0))
         }
         pullTable("wallet_entries") { o ->
             val id = o.getString("id")
