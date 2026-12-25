@@ -46,7 +46,8 @@ export class Book {
     this.pays = this.eff.filter(p => !isWaive(p))
     this.waives = this.eff.filter(p => isWaive(p))
     this.price = Object.fromEntries(types.map(t => [t.id, t.ampPrice]))
-    this.active = subs.filter(s => monthKeyOf(s.createdAt) <= month)
+    // like the other program: a subscriber counts from his first full month, and free subscribers are not counted
+    this.active = subs.filter(s => !s.isFree && this.fixedStart(s) <= month)
     for (const p of [...this.pays, ...this.waives]) {
       const l = this.paysBySub.get(p.subscriberId); if (l) l.push(p); else this.paysBySub.set(p.subscriberId, [p])
       this.paidTotal.set(p.subscriberId, (this.paidTotal.get(p.subscriberId) ?? 0) + p.amount)
@@ -69,7 +70,7 @@ export class Book {
   dueIn(s: SubscriberE, m: string) {
     if (s.isFree) return 0
     if (s.fixedAmount > 0) return m >= this.fixedStart(s) ? s.fixedAmount : 0
-    return s.amps * this.priceAt(s.typeId, m)
+    return m >= this.fixedStart(s) ? s.amps * this.priceAt(s.typeId, m) : 0
   }
   paidIn(s: SubscriberE, m: string) { return sum((this.paysBySub.get(s.id) ?? []).filter(p => p.month === m), p => p.amount) }
   charges(s: SubscriberE): DebtRow[] {
@@ -78,7 +79,7 @@ export class Book {
     return r
   }
   private computeCharges(s: SubscriberE): DebtRow[] {
-    const start = monthKeyOf(s.createdAt), end = currentMonth()
+    const start = this.fixedStart(s), end = currentMonth()
     const since = ymd(s.createdAt)
     const full = (m: string) => (m.length === 7 ? m + '-01' : m)
     const typePrices = this.pricesByType.get(s.typeId) ?? []

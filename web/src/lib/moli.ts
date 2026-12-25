@@ -90,11 +90,18 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string, pct: nu
 
     progress('التسديدات', 20)
     const invoices = rows('Invoice'), pays: any[] = []
+    const dueById = new Map(rows('RateDue').map(d => [d.id, d]))
+    // a payment with no month of its own (paying an old debt) belongs to the month of the due it settles
+    const monthOf = (o: Row, created: number) => {
+      const rd = String(o.rateDate ?? '').slice(0, 7); if (rd) return rd
+      const d = dueById.get(o.rateDueId); const r = d ? rateById.get(d.rateId) : null
+      return (r ? String(r.date ?? '').slice(0, 7) : '') || String(d?.createdAt ?? '').slice(0, 7) || monthKeyOf(created)
+    }
     for (const o of invoices) {
       const sub = subById.get(o.subscriberId); if (!sub) continue
       const method = str(o.paymentMethod) ?? 'CASH'
       const created = ts(o.createdAt, now)
-      pays.push({ id: uid(o.id), subscriberId: sub.id, amount: num(o.amount), month: String(o.rateDate ?? '').slice(0, 7) || monthKeyOf(created),
+      pays.push({ id: uid(o.id), subscriberId: sub.id, amount: num(o.amount), month: monthOf(o, created),
         note: (`وصل ${str(o.number) ?? ''}` + (method !== 'CASH' ? ` (${method})` : '')).trim(), createdAt: created, createdBy: '', ...base, deletedAt: num(o.isCanceled) ? ts(o.canceledAt, now) : null })
     }
     await save('payments', pays); out.push(['التسديدات', invoices.length])

@@ -64,6 +64,7 @@ export class SyncEngine {
   }
 
   private dirtyOf<T>(t: TName): Promise<T[]> { return db().tbl(t).toArray().then(l => l.filter((r: any) => r.dirty && r.attempts < MAX_TRIES)) }
+  private noCreatedPatch = false
   private subFields(s: SubscriberE) {
     return { name: s.name, phone: s.phone, amps: s.amps, serial: s.serial, notes: s.note,
       sub_type_id: s.typeId || null, board_id: s.boardId || null, fuse_id: s.fuseId || null,
@@ -114,14 +115,18 @@ export class SyncEngine {
       if (!f.pushed) await this.insertEd('fuses', f.updatedAt, { id: f.id, owner_id: owner, board_id: f.boardId, name: f.name })
       await this.patchNew('fuses', f.id, f.updatedAt, { name: f.name, board_id: f.boardId, deleted_at: isoOrNull(f.deletedAt) })
     })
-    await this.bulkNew('subscribers', 'subscribers', await this.dirtyOf<SubscriberE>('subscribers'), s => ({ ...this.subFields(s), id: s.id, owner_id: owner, edited_at: iso(this.editMs(s.updatedAt)) }))
+    await this.bulkNew('subscribers', 'subscribers', await this.dirtyOf<SubscriberE>('subscribers'), s => ({ ...this.subFields(s), id: s.id, owner_id: owner, created_at: iso(s.createdAt), edited_at: iso(this.editMs(s.updatedAt)) }))
     await this.bulkNew('payments', 'payments', await this.dirtyOf<PaymentE>('payments'), p => ({ id: p.id, owner_id: owner, subscriber_id: p.subscriberId, amount: p.amount, month: p.month + '-01', note: p.note, paid_at: iso(p.createdAt), deleted_at: isoOrNull(p.deletedAt) }))
     await this.step('subscribers', await this.dirtyOf<SubscriberE>('subscribers'), async s => {
       const mutable = { name: s.name, phone: s.phone, amps: s.amps, serial: s.serial, notes: s.note,
         sub_type_id: s.typeId || null, board_id: s.boardId || null, fuse_id: s.fuseId || null,
         fixed_amount: s.fixedAmount, gift_amps: s.giftAmps, is_free: s.isFree, house_number: s.houseNumber, deleted_at: isoOrNull(s.deletedAt) }
-      if (!s.pushed) await this.insertEd('subscribers', s.updatedAt, { ...mutable, id: s.id, owner_id: owner })
+      if (!s.pushed) await this.insertEd('subscribers', s.updatedAt, { ...mutable, id: s.id, owner_id: owner, created_at: iso(s.createdAt) })
       await this.patchNew('subscribers', s.id, s.updatedAt, mutable)
+      // A restored subscriber keeps his real start date on the server too (best effort; never blocks the upload).
+      if (!this.noCreatedPatch && s.createdAt < s.updatedAt - 86_400_000) {
+        try { await api.patchRow('subscribers', s.id, { created_at: iso(s.createdAt) }) } catch (e) { if (isOffline(e)) throw e; this.noCreatedPatch = true }
+      }
     })
     await this.step('payments', await this.dirtyOf<PaymentE>('payments'), async p => {
       if (!p.pushed) await api.insertRow('payments', { id: p.id, owner_id: owner, subscriber_id: p.subscriberId, amount: p.amount, month: p.month + '-01', note: p.note, paid_at: iso(p.createdAt) })
