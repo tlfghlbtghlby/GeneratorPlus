@@ -153,7 +153,7 @@ function NotesDialog({ notes, onUpdate, onClose }: { notes: Note[]; onUpdate: (n
 
 /** Subscriber info: details, debts (every pricing is its own charge), and payment history. */
 export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly: boolean; onBack: () => void }) {
-  const { book: b } = useApp()
+  const { book: b, data: dd } = useApp()
   const s = b.subs.find(x => x.id === id)
   const [editing, setEditing] = useState(false), [qr, setQr] = useState(false)
   const [payFor, setPayFor] = useState<DebtRow | null>(null), [debtOpt, setDebtOpt] = useState<DebtRow | null>(null)
@@ -165,6 +165,7 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
   if (editing) return <SubscriberForm cur={s} onClose={() => setEditing(false)} onDeleted={onBack} />
   const all = b.charges(s), debts = all.filter(c => c.left > 0)
   const myPays = [...b.pays, ...b.waives].filter(p => p.subscriberId === s.id).sort((x, y) => y.createdAt - x.createdAt)
+  const cancelled = dd.binPays.filter(p => p.subscriberId === s.id)
   const type = b.types.find(t => t.id === s.typeId)
   const d0 = new Date(s.createdAt), date = `${String(d0.getDate()).padStart(2, '0')}/${String(d0.getMonth() + 1).padStart(2, '0')}/${d0.getFullYear()}`
   const link = s.token ? STATEMENT_URL + s.token : ''
@@ -228,6 +229,10 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
             sub={showDate(p.month) + (w ? ' • ' + p.note.replace(WAIVE_MARK, '').trim() : '')} struck={dead}
             note={dead ? 'حُذفت تسعيرة هذا الشهر من قبل المالك، والمبلغ محسوب في رصيده' : ''} onClick={() => setDetail(p)} />
         })}
+        {cancelled.length > 0 && <>
+          <b style={{ fontSize: '1.125rem', marginTop: 4 }}>الوصولات الملغية</b>
+          {cancelled.map(p => <ActionCard key={'x' + p.id} icon="✕" title={money(p.amount)} sub={showDate(p.month)} onClick={() => setDetail(p)} />)}
+        </>}
       </div>
 
       {qr && link && <QrSheet link={link} token={s.token} onClose={() => setQr(false)} />}
@@ -249,9 +254,9 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
         const who = !p.createdBy || p.createdBy === Me.owner ? 'المالك' : (Me.names[p.createdBy]?.trim() || 'محاسب')
         const text = grp.length > 1 ? multiReceiptText(b, s, grp, b.debtTotal(s)) :
           receiptText('مولدة بلس', s.name, money(p.amount), monthLabel(p.month), { serial: s.serial, amps: s.amps, ampPrice: b.priceAt(s.typeId, p.month), debt: b.debtTotal(s), sub: s, book: b, at: p.createdAt, acct: who !== 'المالك' ? who : '' })
-        return <ReceiptSheet p={p} s={s} typeName={b.typeName(s)} ampPrice={b.priceAt(s.typeId, p.month)} due={due} who={who} canCancel={!readOnly && !Me.accountant} text={text}
+        return <ReceiptSheet p={p} s={s} typeName={b.typeName(s)} ampPrice={b.priceAt(s.typeId, p.month)} due={due} who={who} canCancel={!readOnly && !Me.accountant && p.deletedAt == null} text={text}
           onCancel={() => { setDetail(null); guard('إلغاء وصل', async () => { await softDelete('payments', p.id); ActLog.add('إلغاء وصل ' + money(p.amount)) }) }}
-          onClose={() => setDetail(null)} locked={OldPay.locked(p)} onAdjust={!readOnly && !Me.accountant ? () => { setAdjust(p); setDetail(null) } : null} />
+          onClose={() => setDetail(null)} locked={OldPay.locked(p)} onAdjust={!readOnly && !Me.accountant && p.deletedAt == null ? () => { setAdjust(p); setDetail(null) } : null} />
       })()}
       {adjust && <AdjustPayDialog p={adjust} s={s} onClose={() => setAdjust(null)} />}
     </div>
