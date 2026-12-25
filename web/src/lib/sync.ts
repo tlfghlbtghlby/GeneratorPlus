@@ -125,7 +125,7 @@ export class SyncEngine {
   private async mark(t: TName, ok: T_[], failed: string[]) {
     if (!ok.length && !failed.length) return
     this.upDone += ok.length
-    if (this.upTotal > 0) this.prog('up', 100 * this.upDone / this.upTotal, `جاري رفع البيانات (${this.upDone} من ${this.upTotal})`)
+    if (this.upTotal > 0) { const d = Math.min(this.upDone, this.upTotal); this.prog('up', 100 * d / this.upTotal, `جاري رفع البيانات (${d} من ${this.upTotal})`) }
     const D = db()
     await D.transaction('rw', D.tbl(t), async () => {
       for (const r of ok) await D.tbl(t).where('id').equals(r.id).modify((x: any) => { x.pushed = true; x.attempts = 0; if (x.updatedAt === r.updatedAt) x.dirty = false })
