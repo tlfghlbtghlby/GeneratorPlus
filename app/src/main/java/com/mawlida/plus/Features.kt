@@ -184,6 +184,9 @@ class Book(
             .map { it.month.take(7) }.toSet()
     fun debts(s: SubscriberE): List<DebtRow> = charges(s).filter { it.left > 0 }
     fun debtTotal(s: SubscriberE) = debts(s).sumOf { it.left }
+    /** Every subscriber's state and debt, worked out once (in the background, with the book) instead of on every screen draw. */
+    val payStates by lazy { subs.associate { it.id to payState(it) } }
+    val debtTotals by lazy { subs.associate { it.id to debtTotal(it) } }
     /** Money paid beyond everything that was due. */
     fun balanceOf(s: SubscriberE): Long {
         val led = storedCredit[s.id] ?: 0L; val paid = paidTotalBySub[s.id] ?: 0L; val due = charges(s).sumOf { it.due }
@@ -312,7 +315,15 @@ fun OwnerShell(
     val removedAmps by dao.deletedAmps().collectAsState(initial = emptyList())
     var month by remember { mutableStateOf(currentMonth()) }
     var tab by remember { mutableStateOf(0) }
-    val book = remember(types, subs, pays, res, wallet, prices, manual, boards, fuses, removedAmps, month, LocalPrefs.creditNet(ctx)) { Book(types, subs, pays, month, res, wallet, prices, manual, boards, fuses, removedAmps, LocalPrefs.creditNet(ctx)) }
+    // The book (every total of every subscriber) is built in the background, never on the screen's thread, so scrolling and taps stay smooth
+    // even while a sync is writing thousands of rows. The screens keep showing the previous book until the new one is ready.
+    val creditNetOn = LocalPrefs.creditNet(ctx)
+    val emptyBook = remember { Book(emptyList(), emptyList(), emptyList(), currentMonth()) }
+    val bookState = produceState(emptyBook, types, subs, pays, res, wallet, prices, manual, boards, fuses, removedAmps, month, creditNetOn) {
+        kotlinx.coroutines.delay(80) // a burst of changes (one sync batch after another) builds it once
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Book(types, subs, pays, month, res, wallet, prices, manual, boards, fuses, removedAmps, creditNetOn).also { nb -> nb.payStates.size; nb.debtTotals.size } }
+    }
+    val book = bookState.value
 
     val ops by dao.ops().collectAsState(initial = emptyList())
     val alerts = remember(ops) { if (limited) emptyList() else opsAlerts(ctx, ops) }
@@ -439,8 +450,8 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
     val installedAt = remember { installTime(ctxA) }
     LaunchedEffect(Unit) { try { notes = Me.api?.notes()?.filter { it.at >= installedAt } ?: emptyList() } catch (e: Exception) { } }
     val unreadCount = notes.count { !it.read }
-    val stateOf = remember(b) { b.subs.associate { it.id to b.payState(it) } }
-    val debtOf = remember(b) { b.subs.associate { it.id to b.debtTotal(it) } }
+    val stateOf = b.payStates
+    val debtOf = b.debtTotals
     val boardName = remember(b) { b.boards.associate { it.id to it.name } }
     val list = b.subs.filter { q.isBlank() || it.name.contains(q, true) || it.phone.contains(q) || it.serial.toString() == q.trim() }
         .filter { view.boards.isEmpty() || it.boardId in view.boards }
