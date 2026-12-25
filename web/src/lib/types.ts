@@ -30,6 +30,9 @@ export interface DebtE extends Base { subscriberId: string; amount: number; date
 export interface BoardE extends Base { name: string }
 export interface FuseE extends Base { boardId: string; name: string }
 
+/** A credit balance carried over from a backup: kept as a payment row that is not cash and does not settle debts. */
+export const CREDIT_MARK = '◈'
+export const isCredit = (p: { note: string }) => p.note.startsWith(CREDIT_MARK)
 export const WAIVE_MARK = '⊘'
 export const isWaive = (p: { note: string }) => p.note.startsWith(WAIVE_MARK)
 

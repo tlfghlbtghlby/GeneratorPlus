@@ -1,4 +1,4 @@
-import { AmpPriceE, BoardE, DebtE, DebtRow, FuseE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE, WRow, SUB_DUE_RE, autoFrom, isDebtPay, isOff, isWaive } from './types'
+import { AmpPriceE, BoardE, DebtE, DebtRow, FuseE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE, WRow, SUB_DUE_RE, autoFrom, isCredit, isDebtPay, isOff, isWaive } from './types'
 import { currentMonth, monthKeyOf, shiftMonth, ymd } from './util'
 
 class Ch { constructor(public date: string, public amount: number, public manualId: string | null = null, public note = '') {} }
@@ -13,6 +13,7 @@ export class Book {
   active: SubscriberE[]
   // lookup tables built once, so long lists (hundreds of subscribers, thousands of payments) stay smooth
   private paysBySub = new Map<string, PaymentE[]>()
+  private storedCredit = new Map<string, number>()
   private paidTotal = new Map<string, number>()
   private manualBySub = new Map<string, DebtE[]>()
   private pricesByType = new Map<string, AmpPriceE[]>()
@@ -44,8 +45,9 @@ export class Book {
       })
       this.eff = allPays.filter(p => !isAgg(p) || keep.has(p.id))
     }
-    this.pays = this.eff.filter(p => !isWaive(p))
-    this.waives = this.eff.filter(p => isWaive(p))
+    this.pays = this.eff.filter(p => !isWaive(p) && !isCredit(p))
+    this.waives = this.eff.filter(p => isWaive(p) && !isCredit(p))
+    for (const p of this.eff) if (isCredit(p)) this.storedCredit.set(p.subscriberId, (this.storedCredit.get(p.subscriberId) ?? 0) + p.amount)
     this.price = Object.fromEntries(types.map(t => [t.id, t.ampPrice]))
     for (const p of [...this.pays, ...this.waives]) {
       const l = this.paysBySub.get(p.subscriberId); if (l) l.push(p); else this.paysBySub.set(p.subscriberId, [p])
@@ -130,8 +132,16 @@ export class Book {
   }
   debts(s: SubscriberE) { return this.charges(s).filter(c => c.left > 0) }
   debtTotal(s: SubscriberE) { return sum(this.debts(s), d => d.left) }
+  /** A subscriber brought from a backup keeps the credit balance he had there; others have what he paid beyond everything due. */
   balanceOf(s: SubscriberE) {
+    if (autoFrom(s.note)) return this.storedCredit.get(s.id) ?? 0
     return Math.max(0, (this.paidTotal.get(s.id) ?? 0) - sum(this.charges(s), c => c.due))
+  }
+  /** Credit shown in the month's list: the stored balance (plus what he overpaid in a month after the import), or the month's overpayment. */
+  creditOf(s: SubscriberE) {
+    const over = Math.max(0, this.paid(s) - this.due(s)), a = autoFrom(s.note)
+    if (a) return (this.storedCredit.get(s.id) ?? 0) + (this.month >= a ? over : 0)
+    return this.active.includes(s) ? over : 0
   }
   typeName(s: SubscriberE) { return this.types.find(t => t.id === s.typeId)?.name ?? '—' }
   due(s: SubscriberE) { return this.dueIn(s, this.month) }
@@ -140,7 +150,7 @@ export class Book {
   get totalDue() { return sum(this.active, s => this.due(s)) }
   get totalPaid() { return this.once('totalPaid', () => sum(this.pays.filter(p => p.month === this.month), p => p.amount)) }
   get totalLeft() { return sum(this.active, s => this.left(s)) }
-  get totalCredit() { return sum(this.active, s => Math.max(0, this.paid(s) - this.due(s))) }
+  get totalCredit() { return this.once('totalCredit', () => sum(this.subs, s => this.creditOf(s))) }
   get paidAmps() { return this.once('paidAmps', () => sum(this.active, s => this.ampsIn(s, this.month))) }
   /** What the month's cards show, as the other program does: payments made on the month's dues, plus what is still owed. */
   get cardPaid() { return this.once('cardPaid', () => sum(this.active, s => this.paid(s))) }

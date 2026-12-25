@@ -3,7 +3,7 @@ import wasmUrl from 'sql.js/dist/sql-wasm-browser.wasm?url'
 import { md5 } from 'js-md5'
 import { db } from './db'
 import { monthKeyOf, shiftMonth } from './util'
-import { DEBT_PAY_TAG, withOff } from './types'
+import { CREDIT_MARK, DEBT_PAY_TAG, withOff } from './types'
 
 /** Same ids as the Android app makes (a name-based UUID), so the same backup restored on two devices never doubles. */
 function uid(s: string | null | undefined): string {
@@ -116,6 +116,15 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string, pct: nu
       pays.push({ id: uid(o.id), subscriberId: sub.id, amount: num(o.amount), month: monthOf(o, created),
         note: (`وصل ${str(o.number) ?? ''}` + (method !== 'CASH' ? ` (${method})` : '')).trim() + (isDebtDue(o) ? DEBT_PAY_TAG : ''), createdAt: created, createdBy: '', ...base, deletedAt: num(o.isCanceled) ? ts(o.canceledAt, now) : null })
     }
+    // credit balances kept in the backup (a stored balance per subscriber, apart from debts)
+    const credits = new Map<string, { amount: number; at: number }>()
+    for (const o of rows('SubscriberCredit')) {
+      if (num(o.isCanceled) || !subById.has(o.subscriberId)) continue
+      const c = credits.get(o.subscriberId) ?? { amount: 0, at: 0 }
+      credits.set(o.subscriberId, { amount: c.amount + num(o.amount), at: Math.max(c.at, ts(o.createdAt, now)) })
+    }
+    for (const [sid, c] of credits) if (c.amount > 0)
+      pays.push({ id: uid('credit:' + sid), subscriberId: subById.get(sid).id, amount: c.amount, month: lastDue || monthKeyOf(now), note: CREDIT_MARK + ' رصيد سابق', createdAt: c.at, createdBy: '', ...base, deletedAt: null })
     await save('payments', pays); out.push(['التسديدات', invoices.length])
 
     progress('المستحقات', 20)

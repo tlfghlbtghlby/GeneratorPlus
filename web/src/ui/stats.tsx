@@ -91,7 +91,7 @@ export function StatsTab({ alerts }: { alerts: string[] }) {
 
 function CreditList() {
   const { book: b } = useApp()
-  const rows = b.active.map(s => [s, b.paid(s) - b.due(s)] as [SubscriberE, number]).filter(r => r[1] > 0).sort((x, y) => y[1] - x[1])
+  const rows = b.subs.map(s => [s, b.creditOf(s)] as [SubscriberE, number]).filter(r => r[1] > 0).sort((x, y) => y[1] - x[1])
   return (
     <div className="page"><h2 style={{ margin: '0 0 12px' }}>المشتركون أصحاب الرصيد</h2>
       <div className="scroll">
