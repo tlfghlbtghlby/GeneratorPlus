@@ -76,7 +76,7 @@ export function RestorePage({ onBack }: { onBack: () => void }) {
               const buf = await f.arrayBuffer()
               if (isMoli(new Uint8Array(buf))) { setResult(await moliImport(buf, setInfo)); setInfo(''); ActLog.add('استعادة نسخة احتياطية') }
               else { const j = JSON.parse(new TextDecoder().decode(buf)); if (j.app !== 'GeneratorPlus') throw new Error(); setResult(await restoreOwn(j)); ActLog.add('استعادة نسخة احتياطية') }
-            } catch (e: any) { setInfo(''); setErr(e?.message && e.message.startsWith('هذا') || e?.message?.startsWith('بنية') ? e.message : 'هذا الملف ليس نسخة احتياطية صالحة') }
+            } catch (e: any) { setInfo(''); setErr(/^[\u0600-\u06FF]/.test(e?.message ?? '') ? e.message : 'تعذّرت قراءة الملف: ' + (e?.message ?? 'خطأ غير معروف')) }
             setBusy(false)
           }}>اختيار ملف النسخة</Btn>)}
         {box('📤', 'تصدير إلى ملف جدول', 'ملف يفتح في إكسل: قائمة المشتركين أو المصروفات.',

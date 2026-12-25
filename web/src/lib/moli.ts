@@ -26,11 +26,12 @@ export const isMoli = (b: Uint8Array) => b.length > 100 && String.fromCharCode(b
 export async function moliImport(buf: ArrayBuffer, progress: (p: string) => void): Promise<[string, number][]> {
   const bytes = new Uint8Array(buf)
   if (!isMoli(bytes)) throw new Error('هذا الملف ليس نسخة احتياطية صالحة')
+  const dataLen = new DataView(buf).getUint32(12, true)
   let gs = -1
   for (let i = 16; i < bytes.length - 3; i++) if (bytes[i] === 0x1f && bytes[i + 1] === 0x8b && bytes[i + 2] === 0x08) { gs = i; break }
   if (gs < 0) throw new Error('بنية الملف غير مدعومة')
   progress('فك الضغط')
-  const raw = await new Response(new Blob([bytes.subarray(gs)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  const raw = await new Response(new Blob([bytes.subarray(gs, gs + dataLen > gs && gs + dataLen <= bytes.length ? gs + dataLen : bytes.length)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
   progress('قراءة البيانات')
   const SQL = await initSqlJs({ locateFile: () => wasmUrl })
   const sdb = new SQL.Database(new Uint8Array(raw))
