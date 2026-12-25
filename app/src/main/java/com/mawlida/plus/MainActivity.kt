@@ -317,14 +317,8 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                Modifier.size(84.dp).clip(CircleShape).background(
-                    Brush.linearGradient(
-                        if (dark) listOf(Color(0xFFF1D977), Color(0xFFB8901C)) else listOf(Blue, BlueDeep)
-                    )
-                ),
-                contentAlignment = Alignment.Center
-            ) { Text("⚡", fontSize = 40.sp, color = if (dark) Color(0xFF1A1400) else Color.White) }
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher), contentDescription = "مولدة بلس",
+                modifier = Modifier.size(96.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp)))
             Spacer(Modifier.height(16.dp))
             Text("مولدة بلس", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
             Spacer(Modifier.height(4.dp))

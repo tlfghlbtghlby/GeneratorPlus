@@ -201,8 +201,8 @@ fun SavedAccountsScreen(api: Api, onDone: () -> Unit, onOther: () -> Unit) {
                     if (cur != null && gens.size > 1) TextButton({ sel = null }, contentPadding = PaddingValues(0.dp)) { Text("‹ كل المولدات") }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(54.dp).clip(CircleShape).background(Brush.linearGradient(if (dark) listOf(Color(0xFFF1D977), Color(0xFFB8901C)) else listOf(Blue, BlueDeep))),
-                        contentAlignment = Alignment.Center) { Text("⚡", fontSize = 26.sp, color = if (dark) Color(0xFF1A1400) else Color.White) }
+                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher), contentDescription = "مولدة بلس",
+                        modifier = Modifier.size(58.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)))
                     Text("مولدة بلس", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accent)
                     TextButton(onOther, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("حساب آخر", fontSize = 12.sp) }
                 }
