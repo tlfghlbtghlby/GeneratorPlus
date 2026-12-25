@@ -363,7 +363,6 @@ fun OwnerShell(
     Scaffold(
         bottomBar = {
           Column {
-            SyncStrip(sync)
             NavigationBar {
                 items.forEachIndexed { i, (icon, label) ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i },

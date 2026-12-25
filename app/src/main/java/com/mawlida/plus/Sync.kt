@@ -471,15 +471,6 @@ fun SyncBarContent(st: SyncState, compact: Boolean = false) {
     }
 }
 
-/** A thin strip above the bottom bar while the phone syncs. */
-@Composable
-fun SyncStrip(sync: SyncEngine) {
-    val st by sync.state.collectAsState()
-    if (st.running && st.phase.isNotEmpty()) Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 14.dp, vertical = 6.dp)) {
-        Column { SyncBarContent(st, compact = true); TextButton({ sync.stop() }, contentPadding = PaddingValues(0.dp)) { Text("⏹ إيقاف", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold) } }
-    }
-}
-
 @Composable
 fun SyncCard(sync: SyncEngine) {
     val st by sync.state.collectAsState()
