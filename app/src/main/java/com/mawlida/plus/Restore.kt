@@ -138,13 +138,20 @@ object MoliImport {
 
             // Payments (non-canceled invoices)
             val invoices = rows(db, "Invoice")
+            val dueById = rows(db, "RateDue").associateBy { it.s("id") }
+            // a payment with no month of its own (paying an old debt) belongs to the month of the due it settles
+            fun monthOf(o: Map<String, Any?>, created: Long): String {
+                (o.s("rateDate") ?: "").take(7).takeIf { it.isNotEmpty() }?.let { return it }
+                val d = dueById[o.s("rateDueId")]
+                return (d?.s("rateId")?.let { rateById[it]?.s("date")?.take(7) } ?: d?.s("createdAt")?.take(7)) ?: monthKeyOf(created)
+            }
             val payRows = ArrayList<PaymentE>()
             invoices.forEach {
                 val sub = subById[it.s("subscriberId")] ?: return@forEach
                 val method = it.s("paymentMethod") ?: "CASH"
                 val note = "وصل ${it.s("number") ?: ""}" + if (method != "CASH") " ($method)" else ""
                 val created = ts(it.s("createdAt"), now)
-                payRows.add(PaymentE(uid(it.s("id")), sub.id, it.l("amount"), (it.s("rateDate") ?: "").take(7).ifEmpty { monthKeyOf(created) },
+                payRows.add(PaymentE(uid(it.s("id")), sub.id, it.l("amount"), monthOf(it, created),
                     note.trim(), created, now, if (it.b("isCanceled")) ts(it.s("canceledAt"), now) else null, true))
             }
             bulk(payRows) { dao.putPays(it) }

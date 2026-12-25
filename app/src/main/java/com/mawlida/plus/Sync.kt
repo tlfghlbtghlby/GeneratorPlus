@@ -101,6 +101,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     /** Offline means stop and wait; any other refusal only counts against that one row. */
     private fun offline(e: ApiException) = e.message?.startsWith("تعذر الاتصال") == true
 
+    private var noCreatedPatch = false
     private fun subFields(s: SubscriberE) = JSONObject().put("name", s.name).put("phone", s.phone).put("amps", s.amps)
         .put("serial", s.serial).put("notes", s.note)
         .put("sub_type_id", if (s.typeId.isEmpty()) JSONObject.NULL else s.typeId)
@@ -134,7 +135,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         // New rows go up in batches (a restored backup has thousands); anything the batch did not take falls through to the per-row path below.
         for (chunk in dao.dirtySubs(MAX_TRIES).filter { !it.pushed }.chunked(200)) try {
             val arr = JSONArray()
-            chunk.forEach { s -> arr.put(JSONObject(subFields(s).toString()).put("id", s.id).put("owner_id", owner).put("edited_at", iso(editMs(s.updatedAt)))) }
+            chunk.forEach { s -> arr.put(JSONObject(subFields(s).toString()).put("id", s.id).put("owner_id", owner).put("created_at", iso(s.createdAt)).put("edited_at", iso(editMs(s.updatedAt)))) }
             val ok = api.insertRows("subscribers", arr)
             chunk.filter { it.id in ok }.forEach { dao.subPushed(it.id); dao.subClean(it.id, it.updatedAt) }
         } catch (e: ApiException) { if (offline(e)) throw e }
@@ -154,8 +155,12 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
                 .put("fuse_id", if (s.fuseId.isEmpty()) JSONObject.NULL else s.fuseId)
                 .put("fixed_amount", s.fixedAmount).put("gift_amps", s.giftAmps).put("is_free", s.isFree).put("house_number", s.houseNumber)
                 .put("deleted_at", isoOrNull(s.deletedAt))
-            if (!s.pushed) insertEd("subscribers", s.updatedAt, JSONObject(mutable.toString()).put("id", s.id).put("owner_id", owner))
+            if (!s.pushed) insertEd("subscribers", s.updatedAt, JSONObject(mutable.toString()).put("id", s.id).put("owner_id", owner).put("created_at", iso(s.createdAt)))
             patchNew("subscribers", s.id, s.updatedAt, mutable)
+            // A restored subscriber keeps his real start date on the server too (best effort; never blocks the upload).
+            if (!noCreatedPatch && s.createdAt < s.updatedAt - 86_400_000L) {
+                try { api.patchRow("subscribers", s.id, JSONObject().put("created_at", iso(s.createdAt))) } catch (e: ApiException) { if (offline(e)) throw e; noCreatedPatch = true }
+            }
             dao.subPushed(s.id); dao.subClean(s.id, s.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.subFail(s.id) }
 

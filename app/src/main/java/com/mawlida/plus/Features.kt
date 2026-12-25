@@ -115,13 +115,13 @@ class Book(
         val k = monthKeyOf(s.createdAt)
         return if (c.get(java.util.Calendar.DAY_OF_MONTH) == 1) k else shiftMonth(k, 1)
     }
-    fun dueIn(s: SubscriberE, m: String) = if (s.isFree) 0L else if (s.fixedAmount > 0) (if (m >= fixedStart(s)) s.fixedAmount else 0L) else s.amps.toLong() * priceAt(s.typeId, m)
+    fun dueIn(s: SubscriberE, m: String) = if (s.isFree) 0L else if (s.fixedAmount > 0) (if (m >= fixedStart(s)) s.fixedAmount else 0L) else if (m >= fixedStart(s)) s.amps.toLong() * priceAt(s.typeId, m) else 0L
     fun paidIn(s: SubscriberE, m: String) = (paysBySub[s.id] ?: emptyList()).filter { it.month == m }.sumOf { it.amount }
     /** Every pricing added for the subscriber's type is its own charge (dated), never merged; payments settle the oldest first. */
     private class Ch(val date: String, val amount: Long, val manualId: String? = null, val note: String = "")
     fun charges(s: SubscriberE): List<DebtRow> = chargeCache.getOrPut(s) { computeCharges(s) }
     private fun computeCharges(s: SubscriberE): List<DebtRow> {
-        val start = monthKeyOf(s.createdAt); val end = currentMonth()
+        val start = fixedStart(s); val end = currentMonth()
         val since = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(s.createdAt))
         fun full(m: String) = if (m.length == 7) "$m-01" else m
         // pricings dated before the subscriber joined are not charged to him automatically; the owner adds a manual debt instead
@@ -171,7 +171,8 @@ class Book(
     /** Money paid beyond everything that was due. */
     fun balanceOf(s: SubscriberE): Long =
         ((paidTotalBySub[s.id] ?: 0L) - charges(s).sumOf { it.due }).coerceAtLeast(0)
-    val active = subs.filter { monthKeyOf(it.createdAt) <= month }
+    // like the other program: a subscriber counts from his first full month, and free subscribers are not counted
+    val active = subs.filter { !it.isFree && fixedStart(it) <= month }
     fun typeName(s: SubscriberE) = types.firstOrNull { it.id == s.typeId }?.name ?: "—"
     fun due(s: SubscriberE) = dueIn(s, month)
     fun paid(s: SubscriberE) = paidIn(s, month)
