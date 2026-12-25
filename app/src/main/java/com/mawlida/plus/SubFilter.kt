@@ -19,10 +19,12 @@ enum class PayState(val label: String, val color: Color) {
     FREE("مجاني", Color(0xFF8A8F98)),
     PAID("مسدد", Color(0xFF2E9E5B)),
     PARTIAL("مسدد جزئياً", Color(0xFFE08A1E)),
-    OWES("عليه دين", Color(0xFFD64545))
+    OWES("عليه دين", Color(0xFFD64545)),
+    OFF("غير مفعل", Color(0xFF5F6368))
 }
 
 fun Book.payState(s: SubscriberE): PayState {
+    if (isOff(s.note)) return PayState.OFF
     val ch = charges(s)
     val left = ch.sumOf { it.left }
     return when {

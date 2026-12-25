@@ -125,7 +125,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                         if (s.phone.isNotBlank() && Me.can("phones")) InfoRow("📞", "الهاتف", s.phone)
                         InfoRow("📋", "حالة الاشتراك", "مفعل", Color(0xFF4CAF50))
                         InfoRow("📅", "تاريخ الاشتراك", date)
-                        if (s.note.isNotBlank()) InfoRow("📝", "ملاحظة", s.note)
+                        if (plainNote(s.note).isNotBlank()) InfoRow("📝", "ملاحظة", plainNote(s.note))
                         if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && Me.can("wa")) {
                             Spacer(Modifier.height(10.dp))
                             Button({ openLink(ctx, waLink(s.phone, reminderText(ctx, s.name, money(b.debtTotal(s)), monthLabel(b.month)))) },
@@ -334,7 +334,8 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
     var fixed by remember { mutableStateOf(cur?.fixedAmount?.takeIf { it > 0 }?.toString() ?: "") }
     var typeId by remember { mutableStateOf(cur?.typeId ?: b.types.firstOrNull()?.id ?: "") }
     var phone by remember { mutableStateOf(cur?.phone ?: "") }
-    var note by remember { mutableStateOf(cur?.note ?: "") }
+    var note by remember { mutableStateOf(plainNote(cur?.note ?: "")) }
+    var off by remember { mutableStateOf(cur?.let { isOff(it.note) } ?: false) }
     var house by remember { mutableStateOf(cur?.houseNumber ?: "") }
     var dd by remember { mutableStateOf(c0.get(Calendar.DAY_OF_MONTH)) }
     var mm by remember { mutableStateOf(c0.get(Calendar.MONTH) + 1) }
@@ -371,6 +372,9 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             FormField(fixed, { fixed = it }, "مبلغ شهري ثابت (بدون تسعيرة)", "💵", number = true, max = 9)
             Row(Modifier.fillMaxWidth().clickable { free = !free }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(free, { free = it }); Text("اشتراك مجاني (لا تُحسب عليه استحقاقات)", fontWeight = FontWeight.Bold)
+            }
+            Row(Modifier.fillMaxWidth().clickable { off = !off }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(off, { off = it }); Text("غير مفعل (يبقى في القائمة ولا يُحسب عليه ولا يدخل في الإحصائيات)", fontWeight = FontWeight.Bold)
             }
             Text("إذا كتبت مبلغاً ثابتاً يدفعه المشترك كل شهر نفس المبلغ بغض النظر عن التسعيرة. أمبيرات الهدية لا تُحسب عليه، لكنها تظهر في الإحصائيات ضمن العدد الحقيقي.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -429,8 +433,8 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                     scope.launch {
                         val now = System.currentTimeMillis()
                         ActLog.add(ctx, (if (cur == null) "إضافة مشترك: " else "تعديل مشترك: ") + name.trim())
-                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, note.trim(), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, houseNumber = house.trim()))
-                        else dao.put(cur.copy(name = name.trim(), phone = phone.trim(), amps = a, typeId = typeId, note = note.trim(),
+                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, withOff(note, off), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, houseNumber = house.trim()))
+                        else dao.put(cur.copy(name = name.trim(), phone = phone.trim(), amps = a, typeId = typeId, note = withOff(note, off),
                             serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, houseNumber = house.trim(), createdAt = created, updatedAt = now, dirty = true, attempts = 0))
                     }
                     onClose()

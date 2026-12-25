@@ -124,10 +124,9 @@ object MoliImport {
                 it.s("notes")?.let { n -> extra.add(n) }
                 if (it.l("amperDiscount") > 0) extra.add("خصم ${it.l("amperDiscount")} أمبير")
                 val inactive = !it.b("isActive")
-                if (inactive) extra.add("غير مفعل")
                 val e = SubscriberE(uid(it.s("id")), it.l("index").toInt(), it.s("name") ?: "مشترك", it.s("phoneNumber") ?: "",
-                    it.l("amperCount").toInt(), uid(it.s("subscriptionId")), extra.joinToString(" | "),
-                    ts(it.s("createdAt"), now), now, if (inactive) now else null, true,   // inactive subscribers go to the recycle bin: not counted, not charged, history kept
+                    it.l("amperCount").toInt(), uid(it.s("subscriptionId")), withOff(extra.joinToString(" | "), inactive),
+                    ts(it.s("createdAt"), now), now, null, true,   // inactive subscribers stay in the list (grey, marked): not counted, not charged
                     boardId = it.s("boardId")?.let { x -> uid(x) } ?: "", fuseId = it.s("phaseId")?.let { x -> uid(x) } ?: "",
                     fixedAmount = it.l("fixedDueAmount"), isFree = it.b("isFree"), houseNumber = it.s("houseNumber") ?: "")
                 subById[it.s("id")] = e
@@ -167,7 +166,7 @@ object MoliImport {
                 val rate = rateById[d.s("rateId")]
                 val since = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date(sub.createdAt))
                 val rateDate = rate?.s("date")?.take(10)
-                val derived = if (rate != null && rateDate != null && rateDate >= since) sub.amps.toLong() * rate.l("amperCost") else 0L
+                val derived = if (!isOff(sub.note) && rate != null && rateDate != null && rateDate >= since) sub.amps.toLong() * rate.l("amperCost") else 0L
                 val extra = d.l("amount") - derived
                 if (extra > 0) {
                     val date = rateDate ?: (d.s("createdAt") ?: "").take(10).ifEmpty { since }

@@ -115,7 +115,7 @@ class Book(
         val k = monthKeyOf(s.createdAt)
         return if (c.get(java.util.Calendar.DAY_OF_MONTH) == 1) k else shiftMonth(k, 1)
     }
-    fun dueIn(s: SubscriberE, m: String) = if (s.isFree) 0L else if (s.fixedAmount > 0) (if (m >= fixedStart(s)) s.fixedAmount else 0L) else if (m >= fixedStart(s)) s.amps.toLong() * priceAt(s.typeId, m) else 0L
+    fun dueIn(s: SubscriberE, m: String) = if (s.isFree || isOff(s.note)) 0L else if (s.fixedAmount > 0) (if (m >= fixedStart(s)) s.fixedAmount else 0L) else if (m >= fixedStart(s)) s.amps.toLong() * priceAt(s.typeId, m) else 0L
     fun paidIn(s: SubscriberE, m: String) = (paysBySub[s.id] ?: emptyList()).filter { it.month == m }.sumOf { it.amount }
     /** Every pricing added for the subscriber's type is its own charge (dated), never merged; payments settle the oldest first. */
     private class Ch(val date: String, val amount: Long, val manualId: String? = null, val note: String = "")
@@ -128,8 +128,8 @@ class Book(
         val typePrices = pricesByType[s.typeId] ?: emptyList()
         val own = typePrices.filter { it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) }
         val list = ArrayList<Ch>()
-        if (s.isFree) {
-            // free subscription: no automatic charges (manual debts still apply)
+        if (s.isFree || isOff(s.note)) {
+            // free or inactive subscription: no automatic charges (manual debts still apply)
         } else if (s.fixedAmount > 0) {
             // charged on the 1st of every month, starting from the first month-start on or after the subscription date
             var m = fixedStart(s); var n = 0
@@ -155,7 +155,7 @@ class Book(
     }
     /** Pricings the owner deleted that would have applied to this subscriber (shown struck through; what he already paid simply becomes balance). */
     fun removedFor(s: SubscriberE): List<DebtRow> {
-        if (s.isFree || s.fixedAmount > 0) return emptyList()
+        if (s.isFree || isOff(s.note) || s.fixedAmount > 0) return emptyList()
         val start = monthKeyOf(s.createdAt); val end = currentMonth()
         val since = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(s.createdAt))
         fun full(m: String) = if (m.length == 7) "$m-01" else m
@@ -172,7 +172,7 @@ class Book(
     fun balanceOf(s: SubscriberE): Long =
         ((paidTotalBySub[s.id] ?: 0L) - charges(s).sumOf { it.due }).coerceAtLeast(0)
     // like the other program: a subscriber counts from his first full month, and free subscribers are not counted
-    val active = subs.filter { !it.isFree && fixedStart(it) <= month }
+    val active = subs.filter { !it.isFree && !isOff(it.note) && fixedStart(it) <= month }
     fun typeName(s: SubscriberE) = types.firstOrNull { it.id == s.typeId }?.name ?: "—"
     fun due(s: SubscriberE) = dueIn(s, month)
     fun paid(s: SubscriberE) = paidIn(s, month)
@@ -479,8 +479,12 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
                         Box(Modifier.weight(0.13f).fillMaxHeight().background((stateOf[s.id] ?: PayState.PAID).color), contentAlignment = Alignment.Center) {
                             Text(s.serial.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(vertical = 14.dp))
                         }
-                        Text(s.name, Modifier.weight(0.47f).padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Column(Modifier.weight(0.47f).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(s.name, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                color = if (isOff(s.note)) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
+                            if (isOff(s.note)) Text("غير مفعل", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         Text(s.amps.toString(), Modifier.weight(0.18f).padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         if (s.token.isNotEmpty()) Text("مشاركة", Modifier.weight(0.22f).clickable {
                             shareText(ctxA, "رابط كشف حسابك ودفعاتك: " + STATEMENT_URL + s.token)
