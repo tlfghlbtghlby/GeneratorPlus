@@ -98,6 +98,30 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (e: Exception) { false }
     }
 
+    /** Deleted rows waiting to upload: ones the server never saw are dropped; the rest are marked deleted in bulk. */
+    private suspend fun settleDeleted() {
+        if (db == null) return
+        val all = listOf("payments", "manual_debts", "subscribers", "fuses", "boards", "resources", "ops_entries", "wallet_entries", "amp_prices", "sub_types")
+        val w = db.openHelper.writableDatabase
+        for (t in all) {
+            check()
+            w.execSQL("DELETE FROM $t WHERE deletedAt IS NOT NULL AND pushed=0")
+            val by = HashMap<Long, MutableList<String>>()
+            w.query("SELECT id, deletedAt FROM $t WHERE dirty=1 AND deletedAt IS NOT NULL AND pushed=1").use { c ->
+                while (c.moveToNext()) by.getOrPut(c.getLong(1)) { mutableListOf() }.add(c.getString(0))
+            }
+            if (by.values.sumOf { it.size } < 20) continue
+            for ((k, ids) in by) {
+                check()
+                try {
+                    api.softDeleteIds(t, ids, iso(editMs(k)))
+                    ids.chunked(300).forEach { part -> w.execSQL("UPDATE $t SET dirty=0 WHERE deletedAt=? AND id IN (${part.joinToString(",") { "?" }})", arrayOf<Any>(k) + part.toTypedArray<Any>()) }
+                } catch (e: ApiException) { if (offline(e)) throw e }
+            }
+        }
+        db.invalidationTracker.refreshVersionsAsync()
+    }
+
     /** Removes rows from this phone for good (after the server erased them). */
     fun dropLocal(table: String, col: String, ids: List<String>) {
         if (db == null || ids.isEmpty()) return
@@ -124,6 +148,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             downTables = 0; downRows = 0; upDone = 0
             prog("down", 0.0, "جاري استلام البيانات")
             pull()
+            settleDeleted()
             upTotal = dao.dirtySubs(MAX_TRIES).size + dao.dirtyPays(MAX_TRIES).size
             if (upTotal > 0) prog("up", 0.0, "جاري رفع البيانات")
             push()

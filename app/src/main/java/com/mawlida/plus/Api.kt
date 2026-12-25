@@ -267,6 +267,12 @@ class Api(private val appCtx: Context) {
         call("PATCH", rest("$table?owner_id=eq.$userId&deleted_at=is.null"), f.toString(), prefer = "return=minimal")
     }
 
+    /** Marks the given rows as deleted in a few requests (80 ids each) instead of one per row. */
+    suspend fun softDeleteIds(table: String, ids: List<String>, deletedIso: String) {
+        val f = JSONObject().put("deleted_at", deletedIso).put("edited_at", deletedIso).toString()
+        ids.chunked(80).forEach { part -> call("PATCH", rest("$table?owner_id=eq.$userId&id=in.(${part.joinToString(",")})"), f, prefer = "return=minimal") }
+    }
+
     /** Erases rows for good on the server (only the owner may). Throws if the server refuses. */
     suspend fun deleteRows(table: String, col: String, ids: List<String>) {
         ids.chunked(80).forEach { part ->
