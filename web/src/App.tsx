@@ -1,122 +1,145 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Me, api, isOffline } from './lib/api'
+import { Book } from './lib/book'
+import { openDb, purgeOld, put, useData } from './lib/db'
+import { OldPay } from './lib/oldpay'
+import { lp } from './lib/prefs'
+import { SyncEngine } from './lib/sync'
+import { applyAppearance } from './lib/theme'
+import { License, Profile, RemoteSettings, SubTypeE, licValid } from './lib/types'
+import { currentMonth, uuid } from './lib/util'
+import { AppCtx, Ctx } from './ui/ctx'
+import { ConfirmHost, ToastHost } from './ui/kit'
+import { AuthScreen, LockedScreen, NoticeScreen } from './ui/auth'
+import { SubscribersTab } from './ui/subscribers'
+import { StatsTab, opsAlerts } from './ui/stats'
+import { FinanceTab } from './ui/finance'
+import { SettingsTab } from './ui/settings'
 
-function App() {
-  const [count, setCount] = useState(0)
+type Screen = { k: 'loading' } | { k: 'auth'; msg: string } | { k: 'maint' } | { k: 'locked'; settings: RemoteSettings } | { k: 'home'; profile: Profile | null; license: License; settings: RemoteSettings; acc: string | null }
+const EMPTY: RemoteSettings = { whatsappNumber: '', whatsappLink: '', telegramLink: '', supportLink: '', websiteLink: '', notice: '', maintenance: false }
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+if (!localStorage.getItem('gp_installed')) localStorage.setItem('gp_installed', String(Date.now()))
+applyAppearance()
+try { navigator.storage?.persist?.() } catch { /* ignore */ }
 
-      <div className="ticks"></div>
+export default function App() {
+  const [scr, setScr] = useState<Screen>({ k: 'loading' })
+  const [, theme] = useState(0)
+  const restoreTheme = () => { applyAppearance(); theme(x => x + 1) }
+  useEffect(() => { const m = window.matchMedia?.('(prefers-color-scheme: dark)'); m?.addEventListener?.('change', applyAppearance); return () => m?.removeEventListener?.('change', applyAppearance) }, [])
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+  const enter = useCallback(async () => {
+    setScr({ k: 'loading' })
+    let settings = EMPTY
+    try { settings = await api.settings() } catch { /* offline */ }
+    if (settings.maintenance) { setScr({ k: 'maint' }); return }
+    let license: License | null = null
+    try { license = await api.myLicense(); if (license) api.cacheLicense(license) }
+    catch (e) { if (isOffline(e)) license = api.cachedLicense(); else license = api.cachedLicense() }
+    if (!license) {
+      let online = true
+      try { await api.myLicense() } catch (e) { online = !isOffline(e) }
+      if (online) { api.logout(); setScr({ k: 'auth', msg: 'هذا الحساب غير مخصص لهذا التطبيق' }); return }
+      setScr({ k: 'auth', msg: '' }); return
+    }
+    if (!licValid(license)) { setScr({ k: 'locked', settings }); return }
+    let profile: Profile | null = null
+    try { profile = await api.myProfile(); api.cacheProfile(profile) } catch { profile = api.cachedProfile() }
+    api.loadSavedPerms()
+    setScr({ k: 'home', profile, license, settings, acc: api.dataOwner })
+  }, [])
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+  useEffect(() => {
+    (async () => {
+      if (await api.restore()) {
+        const o = localStorage.getItem('gp_acc_' + api.userId); if (o) api.setOwner(o)
+        enter()
+      } else setScr({ k: 'auth', msg: '' })
+    })()
+  }, [enter])
+
+  const logout = useCallback(() => { api.logout(); setScr({ k: 'auth', msg: '' }) }, [])
+
+  let body
+  if (scr.k === 'loading') body = <div className="loading">⚡</div>
+  else if (scr.k === 'auth') body = <AuthScreen initialMessage={scr.msg} onDone={() => enter()} />
+  else if (scr.k === 'maint') body = <NoticeScreen title="التطبيق في صيانة مؤقتة" body="نعمل على تحسين الخدمة، يرجى المحاولة بعد قليل." onRetry={enter} />
+  else if (scr.k === 'locked') body = <LockedScreen settings={scr.settings} onRetry={enter} onLogout={logout} />
+  else body = <Home key={scr.acc ?? 'owner'} profile={scr.profile} license={scr.license} settings={scr.settings} onRefresh={enter} onLogout={logout} onRoleChange={o => { if (o) localStorage.setItem('gp_acc_' + api.userId, o); else localStorage.removeItem('gp_acc_' + api.userId); api.setOwner(o); setScr({ ...scr, acc: o }) }} onTheme={restoreTheme} />
+  return <div className="app"><div className="body">{body}</div><ToastHost /><ConfirmHost /></div>
 }
 
-export default App
+function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, onTheme }: { profile: Profile | null; license: License; settings: RemoteSettings; onRefresh: () => void; onLogout: () => void; onRoleChange: (o: string | null) => void; onTheme: () => void }) {
+  const limited = api.dataOwner != null
+  const d = useMemo(() => openDb(api.userId!, limited), [limited])
+  const data = useData(d)
+  const sync = useMemo(() => new SyncEngine(limited), [limited])
+  const [month, setMonth] = useState(currentMonth())
+  const [tab, setTab] = useState(0)
+  const [, rerender] = useState(0)
+  const [ready, setReady] = useState(false)
+  useEffect(() => Me.on(() => rerender(x => x + 1)), [])
+  const dirtyRef = useRef(0); dirtyRef.current = data?.dirty ?? 0
+
+  // Find out first whether this login works for an owner as an accountant, then sync.
+  useEffect(() => {
+    let stop = false, timer: any
+    ;(async () => {
+      try {
+        const info = await api.myAccountantInfo()
+        try {
+          if (info) { if (info.name) Me.names = { ...Me.names, [Me.id]: info.name } }
+          else { const a = await api.accountantLinks(); Me.names = { ...Me.names, ...Object.fromEntries(a.map((o: any) => [o.accountant_id, o.name ?? ''])) } }
+        } catch { /* ignore */ }
+        const o = info && info.active !== false ? info.owner_id : null
+        if (o !== api.dataOwner) { onRoleChange(o); return }
+      } catch { /* offline: keep the last role */ }
+      if (stop) return
+      if (!limited) { try { const r = await api.myRetention(); OldPay.setMonths(r.months) } catch { /* ignore */ } }
+      await sync.run(); setReady(true)
+      if (!limited && sync.state.lastOk > 0 && (await d.sub_types.toArray()).filter(t => t.deletedAt == null).length === 0) {
+        const now = Date.now()
+        for (const n of ['عادي', 'ذهبي', 'تجاري']) await put('sub_types', { id: uuid(), name: n, ampPrice: 0, updatedAt: now, deletedAt: null, dirty: true, pushed: false, attempts: 0 } as SubTypeE)
+      }
+      const loop = () => { timer = setTimeout(() => { if (lp.autoSync()) sync.run(); loop() }, 300_000) }; loop()
+    })()
+    const online = () => { if (lp.autoSync()) sync.run() }
+    window.addEventListener('online', online)
+    const vis = () => { if (document.visibilityState === 'visible' && lp.autoSync()) sync.run() }
+    document.addEventListener('visibilitychange', vis)
+    purgeOld().catch(() => {})
+    return () => { stop = true; clearTimeout(timer); window.removeEventListener('online', online); document.removeEventListener('visibilitychange', vis) }
+  }, []) // eslint-disable-line
+  useEffect(() => { if ((data?.dirty ?? 0) > 0 && lp.autoSync()) { const t = setTimeout(() => sync.run(), 800); return () => clearTimeout(t) } }, [data?.dirty]) // eslint-disable-line
+  useEffect(() => {
+    let first = true, stop = false
+    const ping = async () => { try { if (await api.pingDevice(first)) { onLogout(); return } } catch { /* ignore */ } first = false }
+    ping(); const t = setInterval(() => { if (!stop) ping() }, 60_000)
+    return () => { stop = true; clearInterval(t) }
+  }, []) // eslint-disable-line
+
+  const visibleSubs = useMemo(() => (data && Me.accountant && Me.boardIds.size ? data.subs.filter(s => Me.boardIds.has(s.boardId)) : data?.subs ?? []), [data, Me.boardIds.size]) // eslint-disable-line
+  const book = useMemo(() => data ? new Book(data.types, visibleSubs, data.pays, month, data.res, data.wallet, data.prices, data.manual, data.boards, data.fuses, data.removedAmps) : null, [data, visibleSubs, month])
+  if (!data || !book) return <div className="loading">⚡</div>
+  const alerts = limited ? [] : opsAlerts(data.ops)
+  const ctx: AppCtx = { data, book, month, setMonth, limited, sync, profile, license, settings, onRefresh, onLogout, rerender: () => rerender(x => x + 1) }
+  const tabs: [string, string, number][] = [['👥', 'قائمة المشتركين', 0]]
+  if (!limited || Me.can('stats')) tabs.push(['📊', 'الإحصائيات', 1])
+  if (!limited || Me.can('resources')) tabs.push(['🛠', 'الموارد', 2])
+  tabs.push(['⚙️', 'الإعدادات', 3])
+  const cur = tabs.some(t => t[2] === tab) ? tab : 0
+  return (
+    <Ctx.Provider value={ctx}>
+      <div className="col" style={{ flex: 1, minHeight: 0 }}>
+        <div className="col" style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          {cur === 0 && <SubscribersTab readOnly={limited && !Me.can('pay')} canAdd={!limited || Me.can('boardsmgr')} />}
+          {cur === 1 && <StatsTab alerts={alerts} />}
+          {cur === 2 && <FinanceTab />}
+          {cur === 3 && <SettingsTab onToggleTheme={onTheme} />}
+        </div>
+        <nav className="nav">{tabs.map(([i, l, k]) => <button key={k} className={cur === k ? 'on' : ''} onClick={() => setTab(k)}><span className="i">{i}</span>{l}</button>)}</nav>
+      </div>
+    </Ctx.Provider>
+  )
+}
