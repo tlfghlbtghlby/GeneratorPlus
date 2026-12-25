@@ -249,7 +249,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             if (!noCreatedPatch && s.createdAt < s.updatedAt - 86_400_000L) {
                 try { api.patchRow("subscribers", s.id, JSONObject().put("created_at", iso(s.createdAt))) } catch (e: ApiException) { if (offline(e)) throw e; noCreatedPatch = true }
             }
-            dao.subPushed(s.id); dao.subClean(s.id, s.updatedAt)
+            dao.subPushed(s.id); dao.subClean(s.id, s.updatedAt); upTick(1)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.subFail(s.id) }
 
         for (p in dao.dirtyPays(MAX_TRIES)) try {
@@ -259,7 +259,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
                 .put("note", p.note).put("paid_at", iso(p.createdAt)))
             // A payment's amount can never be edited; only its deletion mark changes.
             if (p.pushed || p.deletedAt != null) api.patchRow("payments", p.id, JSONObject().put("deleted_at", isoOrNull(p.deletedAt)))
-            dao.payPushed(p.id); dao.payClean(p.id, p.updatedAt)
+            dao.payPushed(p.id); dao.payClean(p.id, p.updatedAt); upTick(1)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.payFail(p.id) }
     }
 
@@ -287,7 +287,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
                 .put("subscriber_id", a.subscriberId).put("amount", a.amount).put("due_date", a.date).put("note", a.note))
             patchNew("manual_debts", a.id, a.updatedAt, JSONObject().put("amount", a.amount).put("due_date", a.date).put("note", a.note)
                 .put("deleted_at", isoOrNull(a.deletedAt)))
-            dao.debtPushed(a.id); dao.debtClean(a.id, a.updatedAt)
+            dao.debtPushed(a.id); dao.debtClean(a.id, a.updatedAt); upTick(1)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.debtFail(a.id) }
 
         for (a in dao.dirtyAmp(MAX_TRIES)) try {
