@@ -17,13 +17,13 @@ data class SubTypeE(
     @ColumnInfo(defaultValue = "0") val attempts: Int = 0
 )
 
-@Entity(tableName = "subscribers")
 /** A subscriber the owner stopped: kept in the list (grey, marked) but not billed or counted. Stored as the first character of the note, so every device and the server carry it without a new column. */
 const val OFF_MARK = "⛔"
 fun isOff(note: String) = note.startsWith(OFF_MARK)
 fun plainNote(note: String) = if (note.startsWith(OFF_MARK)) note.removePrefix(OFF_MARK).trim() else note
 fun withOff(note: String, off: Boolean) = ((if (off) "$OFF_MARK " else "") + plainNote(note).trim()).trim()
 
+@Entity(tableName = "subscribers")
 data class SubscriberE(
     @PrimaryKey val id: String, val serial: Int, val name: String, val phone: String,
     val amps: Int, val typeId: String, val note: String,
