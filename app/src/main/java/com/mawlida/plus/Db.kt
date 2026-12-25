@@ -273,6 +273,17 @@ interface AppDao {
     @Query("SELECT * FROM subscribers WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedSubscribers(): Flow<List<SubscriberE>>
     @Query("SELECT * FROM payments WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedPayments(): Flow<List<PaymentE>>
     // ---- reset everything (soft delete: rows go to the recycle bin and the deletion syncs) ----
+    /** Rows that never reached the server are erased outright: nothing to upload and nothing to delete there. */
+    @Query("DELETE FROM subscribers WHERE pushed=0") suspend fun dropUnpushedSubs()
+    @Query("DELETE FROM payments WHERE pushed=0") suspend fun dropUnpushedPays()
+    @Query("DELETE FROM resources WHERE pushed=0") suspend fun dropUnpushedRes()
+    @Query("DELETE FROM ops_entries WHERE pushed=0") suspend fun dropUnpushedOps()
+    @Query("DELETE FROM wallet_entries WHERE pushed=0") suspend fun dropUnpushedWallet()
+    @Query("DELETE FROM amp_prices WHERE pushed=0") suspend fun dropUnpushedAmps()
+    @Query("DELETE FROM manual_debts WHERE pushed=0") suspend fun dropUnpushedDebts()
+    @Query("DELETE FROM boards WHERE pushed=0") suspend fun dropUnpushedBoards()
+    @Query("DELETE FROM fuses WHERE pushed=0") suspend fun dropUnpushedFuses()
+    @Query("DELETE FROM sub_types WHERE pushed=0") suspend fun dropUnpushedTypes()
     @Query("UPDATE subscribers SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeSubs(t: Long)
     @Query("UPDATE payments SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipePays(t: Long)
     @Query("UPDATE resources SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE deletedAt IS NULL") suspend fun wipeRes(t: Long)

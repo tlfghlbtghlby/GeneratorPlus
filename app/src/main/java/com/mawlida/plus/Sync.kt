@@ -85,8 +85,18 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     private fun prog(phase: String, pct: Double, detail: String) { state.value = SyncState(true, state.value.lastOk, "", phase, pct.toInt().coerceIn(0, 100), detail) }
     private fun upTick(n: Int) { upDone += n; if (upTotal > 0) prog("up", 100.0 * upDone / upTotal, "جاري رفع البيانات ($upDone من $upTotal)") }
 
+    @Volatile private var cancelled = false
+    @Volatile private var paused = false
+    private class Stopped : Exception()
+    private fun check() { if (cancelled) throw Stopped() }
+    /** Stops the running sync at the next safe point and keeps automatic syncing off until the owner presses «مزامنة الآن». */
+    fun stop() { paused = true; cancelled = true }
+
     suspend fun run(force: Boolean = false) {
-        if (api.userId == null || !mutex.tryLock()) return
+        if (api.userId == null) return
+        if (force) paused = false else if (paused) return
+        if (!mutex.tryLock()) return
+        cancelled = false
         try {
             state.value = SyncState(true, state.value.lastOk, "")
             if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts(); dao.resetOpsAttempts(); dao.resetAmpAttempts(); dao.resetDebtAttempts(); dao.resetBoardAttempts(); dao.resetFuseAttempts() }
@@ -101,6 +111,8 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             val now = System.currentTimeMillis()
             prefs.edit().putLong("lastOk", now).apply()
             state.value = SyncState(false, now, "")
+        } catch (e: Stopped) {
+            state.value = SyncState(false, state.value.lastOk, "تم إيقاف المزامنة. اضغط «مزامنة الآن» لتشغيلها.")
         } catch (e: ApiException) {
             state.value = SyncState(false, state.value.lastOk, e.message ?: "تعذرت المزامنة")
         } catch (e: Exception) {
@@ -123,6 +135,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     private suspend fun push() {
         val owner = owner0 ?: return
         for (t in dao.dirtyTypes(MAX_TRIES)) try {
+            check()
             if (!t.pushed) insertEd("sub_types", t.updatedAt, JSONObject().put("id", t.id).put("owner_id", owner)
                 .put("name", t.name).put("amp_price", t.ampPrice))
             patchNew("sub_types", t.id, t.updatedAt, JSONObject().put("name", t.name).put("amp_price", t.ampPrice)
@@ -131,12 +144,14 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (e: ApiException) { if (offline(e)) throw e; dao.typeFail(t.id) }
 
         for (bd in dao.dirtyBoards(MAX_TRIES)) try {
+            check()
             if (!bd.pushed) insertEd("boards", bd.updatedAt, JSONObject().put("id", bd.id).put("owner_id", owner).put("name", bd.name))
             patchNew("boards", bd.id, bd.updatedAt, JSONObject().put("name", bd.name).put("deleted_at", isoOrNull(bd.deletedAt)))
             dao.boardPushed(bd.id); dao.boardClean(bd.id, bd.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.boardFail(bd.id) }
 
         for (fz in dao.dirtyFuses(MAX_TRIES)) try {
+            check()
             if (!fz.pushed) insertEd("fuses", fz.updatedAt, JSONObject().put("id", fz.id).put("owner_id", owner).put("board_id", fz.boardId).put("name", fz.name))
             patchNew("fuses", fz.id, fz.updatedAt, JSONObject().put("name", fz.name).put("board_id", fz.boardId).put("deleted_at", isoOrNull(fz.deletedAt)))
             dao.fusePushed(fz.id); dao.fuseClean(fz.id, fz.updatedAt)
@@ -144,6 +159,8 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
 
         // New rows go up in batches (a restored backup has thousands); anything the batch did not take falls through to the per-row path below.
         for (chunk in dao.dirtySubs(MAX_TRIES).filter { !it.pushed }.chunked(200)) try {
+            check()
+            check()
             val arr = JSONArray()
             chunk.forEach { s -> arr.put(JSONObject(subFields(s).toString()).put("id", s.id).put("owner_id", owner).put("created_at", iso(s.createdAt)).put("edited_at", iso(editMs(s.updatedAt)))) }
             val ok = api.insertRows("subscribers", arr)
@@ -151,6 +168,8 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             upTick(ok.size)
         } catch (e: ApiException) { if (offline(e)) throw e }
         for (chunk in dao.dirtyPays(MAX_TRIES).filter { !it.pushed }.chunked(200)) try {
+            check()
+            check()
             val arr = JSONArray()
             chunk.forEach { p -> arr.put(JSONObject().put("id", p.id).put("owner_id", owner).put("subscriber_id", p.subscriberId).put("amount", p.amount)
                 .put("month", p.month + "-01").put("note", p.note).put("paid_at", iso(p.createdAt)).put("deleted_at", isoOrNull(p.deletedAt))) }
@@ -160,6 +179,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (e: ApiException) { if (offline(e)) throw e }
 
         for (s in dao.dirtySubs(MAX_TRIES)) try {
+            check()
             val mutable = JSONObject().put("name", s.name).put("phone", s.phone).put("amps", s.amps)
                 .put("serial", s.serial).put("notes", s.note)
                 .put("sub_type_id", if (s.typeId.isEmpty()) JSONObject.NULL else s.typeId)
@@ -177,6 +197,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (e: ApiException) { if (offline(e)) throw e; dao.subFail(s.id) }
 
         for (p in dao.dirtyPays(MAX_TRIES)) try {
+            check()
             if (!p.pushed) api.insertRow("payments", JSONObject().put("id", p.id).put("owner_id", owner)
                 .put("subscriber_id", p.subscriberId).put("amount", p.amount).put("month", p.month + "-01")
                 .put("note", p.note).put("paid_at", iso(p.createdAt)))
@@ -189,6 +210,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     private suspend fun pushMore() {
         val owner = owner0 ?: return
         for (r in dao.dirtyRes(MAX_TRIES)) try {
+            check()
             if (!r.pushed) api.insertRow("resources", JSONObject().put("id", r.id).put("owner_id", owner)
                 .put("kind", r.kind).put("amount", r.amount).put("month", r.month + "-01").put("note", r.note))
             if (r.pushed || r.deletedAt != null) api.patchRow("resources", r.id, JSONObject().put("deleted_at", isoOrNull(r.deletedAt)))
@@ -196,6 +218,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (e: ApiException) { if (offline(e)) throw e; dao.resFail(r.id) }
 
         for (e in dao.dirtyOps(MAX_TRIES)) try {
+            check()
             if (!e.pushed) api.insertRow("ops_entries", JSONObject().put("id", e.id).put("owner_id", owner)
                 .put("kind", e.kind).put("value", e.value).put("note", e.note))
             if (e.pushed || e.deletedAt != null) api.patchRow("ops_entries", e.id, JSONObject().put("deleted_at", isoOrNull(e.deletedAt)))
@@ -203,6 +226,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (x: ApiException) { if (offline(x)) throw x; dao.opsFail(e.id) }
 
         for (a in dao.dirtyDebts(MAX_TRIES)) try {
+            check()
             if (!a.pushed) insertEd("manual_debts", a.updatedAt, JSONObject().put("id", a.id).put("owner_id", owner)
                 .put("subscriber_id", a.subscriberId).put("amount", a.amount).put("due_date", a.date).put("note", a.note))
             patchNew("manual_debts", a.id, a.updatedAt, JSONObject().put("amount", a.amount).put("due_date", a.date).put("note", a.note)
@@ -211,6 +235,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (e: ApiException) { if (offline(e)) throw e; dao.debtFail(a.id) }
 
         for (a in dao.dirtyAmp(MAX_TRIES)) try {
+            check()
             if (!a.pushed) insertEd("amp_prices", a.updatedAt, JSONObject().put("id", a.id).put("owner_id", owner)
                 .put("sub_type_id", a.typeId).put("month", fullDate(a.month)).put("price", a.price))
             patchNew("amp_prices", a.id, a.updatedAt, JSONObject().put("price", a.price).put("month", fullDate(a.month))
@@ -219,6 +244,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (e: ApiException) { if (offline(e)) throw e; dao.ampFail(a.id) }
 
         for (w in dao.dirtyWal(MAX_TRIES)) try {
+            check()
             if (!w.pushed) api.insertRow("wallet_entries", JSONObject().put("id", w.id).put("owner_id", owner)
                 .put("kind", w.kind).put("amount", w.amount).put("note", w.note).put("type", w.type).put("with_acc", w.withAcc))
             if (w.pushed || w.deletedAt != null) api.patchRow("wallet_entries", w.id, JSONObject().put("deleted_at", isoOrNull(w.deletedAt)))
@@ -233,6 +259,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         var offset = 0
         var newest = cur
         while (true) {
+            check()
             val page = api.pull(table, since, offset, PAGE)
             // one database transaction per page: the screens refresh once per page instead of once per row
             val doPage: suspend () -> Unit = {
@@ -368,7 +395,9 @@ fun SyncBarContent(st: SyncState, compact: Boolean = false) {
 @Composable
 fun SyncStrip(sync: SyncEngine) {
     val st by sync.state.collectAsState()
-    if (st.running && st.phase.isNotEmpty()) Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 14.dp, vertical = 6.dp)) { SyncBarContent(st, compact = true) }
+    if (st.running && st.phase.isNotEmpty()) Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Column { SyncBarContent(st, compact = true); TextButton({ sync.stop() }, contentPadding = PaddingValues(0.dp)) { Text("⏹ إيقاف", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold) } }
+    }
 }
 
 @Composable
@@ -387,11 +416,9 @@ fun SyncCard(sync: SyncEngine) {
             if (st.error.isNotEmpty()) Text(st.error, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
             Text("بياناتك تُحفظ على الهاتف أولاً وتُرسل تلقائياً عند توفر الإنترنت.", fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button({ scope.launch { sync.run(force = true) } }, Modifier.fillMaxWidth(), enabled = !st.running,
-                shape = RoundedCornerShape(14.dp)) {
-                if (st.running) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                else Text("مزامنة الآن")
-            }
+            if (st.running) OutlinedButton({ sync.stop() }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("⏹ إيقاف المزامنة", fontWeight = FontWeight.Bold) }
+            else Button({ scope.launch { sync.run(force = true) } }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("مزامنة الآن") }
         }
     }
 }
