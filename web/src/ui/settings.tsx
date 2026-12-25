@@ -114,9 +114,9 @@ function PrinterPage({ onBack, onDesign }: { onBack: () => void; onDesign: () =>
         <ActionCard icon="🧾" title="تصميم الوصل" sub="اختر ما يظهر في الوصل" button="تغيير" onClick={onDesign} />
         <Check label="طباعة الوصل تلقائياً بعد التسديد" checked={autoP} onChange={v => { setAutoP(v); lp.setAutoPrint(v) }} surface />
         <div className="sub small">إذا أطفأتها يُسجَّل التسديد فقط، ويمكنك بعدها الطباعة أو إرسال الوصل على الوتساب من نافذة الوصل.</div>
-        <Btn kind="out round" full onClick={async () => setStatus(await printText(receiptText('مولدة بلس', 'اسم تجريبي', '10,000', 'تجربة', { serial: 1, amps: 5, ampPrice: 1000, debt: 0 })))}>طباعة تجريبية</Btn>
+        <Btn kind="out round" full onClick={async () => setStatus(await printText(receiptText('مولدة+', 'اسم تجريبي', '10,000', 'تجربة', { serial: 1, amps: 5, ampPrice: 1000, debt: 0 })))}>طباعة تجريبية</Btn>
         <Btn kind="out round" full onClick={async () => {
-          const t = receiptText('مولدة بلس', 'اسم تجريبي', '24,000 د.ع', '12/2026', { serial: 1, amps: 3, ampPrice: 8000, debt: 0, boardName: 'بورد تجريبي', typeName: 'اشتراك افتراضي' })
+          const t = receiptText('مولدة+', 'اسم تجريبي', '24,000 د.ع', '12/2026', { serial: 1, amps: 3, ampPrice: 8000, debt: 0, boardName: 'بورد تجريبي', typeName: 'اشتراك افتراضي' })
           setPreview((await renderReceipt(t, STATEMENT_URL + "00000000-0000-0000-0000-000000000000", w)).toDataURL())
         }}>معاينة الوصل</Btn>
         {status && <div className="small">{status}</div>}
@@ -193,7 +193,7 @@ function FontPage({ onBack }: { onBack: () => void }) {
   return (
     <div className="page"><PageTop title="الخط" onBack={onBack} />
       <div className="scroll col gap12">
-        <Card style={{ borderRadius: 18 }}><div className="col gap6"><b>معاينة</b><div style={{ fontSize: '1.125rem' }}>مولدة بلس - إدارة المشتركين والتسديد بسهولة</div><div>المبلغ: 1,250,000 د.ع  ·  الأمبير: 12</div></div></Card>
+        <Card style={{ borderRadius: 18 }}><div className="col gap6"><b>معاينة</b><div style={{ fontSize: '1.125rem' }}>مولدة+ - إدارة المشتركين والتسديد بسهولة</div><div>المبلغ: 1,250,000 د.ع  ·  الأمبير: 12</div></div></Card>
         <b>حجم الخط: {Math.round(scale * 100)}%</b>
         <input type="range" min={0.8} max={1.5} step={0.05} value={scale} onChange={e => { const v = +e.target.value; setScale(v); lp.setFontScale(v); apply() }} style={{ width: '100%' }} />
         <div className="row"><b className="w1">خط عريض</b><Switch on={bold} onChange={v => { setBold(v); lp.setFontBold(v); apply() }} /></div>
@@ -307,7 +307,7 @@ export function SettingsTab({ onToggleTheme }: { onToggleTheme: () => void }) {
         {([['system', 'ثيم الجهاز'], ['light', 'فاتح'], ['dark', 'داكن (أسود وذهبي)']] as [string, string][]).map(([m, l]) =>
           <Btn key={m} kind={m === mode ? '' : 'out'} full onClick={() => { lp.setTheme(m); onToggleTheme(); setDlg('') }}>{l}</Btn>)}</Dialog>}
       {dlg === 'support' && <Dialog title="للتواصل والدعم" onClose={() => setDlg('')} actions={<Btn kind="text" onClick={() => setDlg('')}>إغلاق</Btn>}><ContactButtons s={settings} /></Dialog>}
-      {dlg === 'about' && <Dialog title="مولدة بلس" onClose={() => setDlg('')} actions={<Btn kind="text" onClick={() => setDlg('')}>حسناً</Btn>}>إدارة مشتركي المولدة والتسديد بسهولة. بياناتك تُحفظ على جهازك أولاً وتُزامَن تلقائياً.</Dialog>}
+      {dlg === 'about' && <Dialog title="مولدة+" onClose={() => setDlg('')} actions={<Btn kind="text" onClick={() => setDlg('')}>حسناً</Btn>}>إدارة مشتركي المولدة والتسديد بسهولة. بياناتك تُحفظ على جهازك أولاً وتُزامَن تلقائياً.</Dialog>}
       {(dlg === 'zero' || dlg === 'wipe') && <DangerDialog wipe={dlg === 'wipe'} onClose={() => setDlg('')} onDone={() => sync.run(true)} />}
       {dlg === 'delete' && <DeleteAccountDialog onClose={() => setDlg('')} onLogout={onLogout} />}
     </div>)

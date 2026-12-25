@@ -13,7 +13,7 @@ const group4 = (s: string) => s.match(/.{1,4}/g)?.join('-') ?? s
 
 export function BrandHeader({ subtitle }: { subtitle: string }) {
   return (
-    <div className="brand"><div style={{ fontSize: '1.875rem', fontWeight: 700 }} className="bt">مولدة بلس</div><div className="bs">{subtitle}</div></div>
+    <div className="brand"><div style={{ fontSize: '1.875rem', fontWeight: 700 }} className="bt">مولدة+</div><div className="bs">{subtitle}</div></div>
   )
 }
 
@@ -64,8 +64,8 @@ export function AuthScreen({ initialMessage, onDone, onBack }: { initialMessage:
   return (
     <div className="grad scroll" style={{ minHeight: '100%', padding: '40px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
       {onBack && <Btn kind="text" onClick={onBack} style={{ alignSelf: 'flex-start' }}>‹ الحسابات المحفوظة</Btn>}
-      <img src="/icon-512.png" width={96} height={96} style={{ borderRadius: 22 }} alt="مولدة بلس" />
-      <h1 style={{ margin: 0, fontSize: '1.75rem' }}>مولدة بلس</h1>
+      <img src="/icon-512.png" width={96} height={96} style={{ borderRadius: 22 }} alt="مولدة+" />
+      <h1 style={{ margin: 0, fontSize: '1.75rem' }}>مولدة+</h1>
       <div className="sub">{isAcc && !register ? 'دخول المحاسب' : register ? 'أنشئ حسابك وابدأ تجربتك المجانية' : 'أهلاً بعودتك، سجّل دخولك للمتابعة'}</div>
       <Card style={{ width: '100%', maxWidth: 440, borderRadius: 24, padding: 18 }}>
         <div className="col gap10">

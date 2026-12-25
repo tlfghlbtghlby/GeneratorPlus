@@ -81,7 +81,7 @@ export async function recordPayment(b: Book, s: SubscriberE, month: string, left
   ActLog.add(kind === 'PARTIAL' ? `دفعة ${money(cash)} من ${s.name}` : kind === 'CUT' ? `تسديد مقطوع ${money(cash)} من ${s.name} (أُعفي ${money(waive)})` : `تسديد مجاني ${money(waive)} لـ ${s.name}`)
   const rest = Math.max(b.debtTotal(s) - cash - waive, 0)
   if (print && cash > 0 && lp.printer() !== '') {
-    const t = receiptText('مولدة بلس', s.name, money(cash), monthLabel(month), { serial: s.serial, amps: s.amps, ampPrice: b.priceAt(s.typeId, month), debt: rest, sub: s, book: b, at: made?.createdAt ?? now, payType: kind === 'CUT' ? 'تسديد مقطوع' : '' })
+    const t = receiptText('مولدة+', s.name, money(cash), monthLabel(month), { serial: s.serial, amps: s.amps, ampPrice: b.priceAt(s.typeId, month), debt: rest, sub: s, book: b, at: made?.createdAt ?? now, payType: kind === 'CUT' ? 'تسديد مقطوع' : '' })
     toast(await printText(t, s.token ? STATEMENT_URL + s.token : null))
   }
   if (cash > 0 && s.phone.trim() && lp.waOn() && lp.waAfterPay() && Me.can('wa')) {

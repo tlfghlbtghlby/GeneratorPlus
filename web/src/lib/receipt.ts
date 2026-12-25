@@ -17,7 +17,7 @@ export interface RcOpts {
 export function receiptText(shop: string, name: string, amount: string, month: string, o: RcOpts = {}): string {
   const { serial = 0, amps = 0, ampPrice = 0, debt = -1, items = [], receiptNo = '', sub = null, book = null, at = Date.now(), payType = '', acct = '', boardName = '', typeName = '' } = o
   const gen = lp.gen() || shop
-  let sb = '[HEAD]نظام مولدة بلس\n'
+  let sb = '[HEAD]نظام مولدة+\n'
   if (lp.rf('gen') && gen) sb += `[BOX]${gen}\n`
   sb += `[RECV]${name}|${amount}\n[ROWS]\n`
   const row = (l: string, v: string) => { sb += l + '\t' + v + '\n' }
@@ -60,7 +60,7 @@ export function receiptText(shop: string, name: string, amount: string, month: s
 /** One receipt listing every payment that was made together. */
 export function multiReceiptText(b: Book, s: SubscriberE, group: PaymentE[], debtAfter: number) {
   const items = [...group].sort((a, c) => (a.month < c.month ? -1 : a.month > c.month ? 1 : 0)).map(p => [monthLabel(p.month.slice(0, 7)), money(p.amount)] as [string, string])
-  return receiptText('مولدة بلس', s.name, money(group.reduce((n, p) => n + p.amount, 0)), '', {
+  return receiptText('مولدة+', s.name, money(group.reduce((n, p) => n + p.amount, 0)), '', {
     serial: s.serial, amps: s.amps, debt: debtAfter, items, receiptNo: receiptNoOf(group[0].createdAt), sub: s, book: b, at: group[0].createdAt })
 }
 

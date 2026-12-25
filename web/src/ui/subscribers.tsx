@@ -263,7 +263,7 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
         const due = all.find(c => c.month.slice(0, 7) === p.month.slice(0, 7) && !c.manualId)?.due ?? 0
         const who = !p.createdBy || p.createdBy === Me.owner ? 'المالك' : (Me.names[p.createdBy]?.trim() || 'محاسب')
         const text = grp.length > 1 ? multiReceiptText(b, s, grp, b.debtTotal(s)) :
-          receiptText('مولدة بلس', s.name, money(p.amount), monthLabel(p.month), { serial: s.serial, amps: s.amps, ampPrice: b.priceAt(s.typeId, p.month), debt: b.debtTotal(s), sub: s, book: b, at: p.createdAt, acct: who !== 'المالك' ? who : '' })
+          receiptText('مولدة+', s.name, money(p.amount), monthLabel(p.month), { serial: s.serial, amps: s.amps, ampPrice: b.priceAt(s.typeId, p.month), debt: b.debtTotal(s), sub: s, book: b, at: p.createdAt, acct: who !== 'المالك' ? who : '' })
         return <ReceiptSheet p={p} s={s} typeName={b.typeName(s)} ampPrice={b.priceAt(s.typeId, p.month)} due={due} who={who} canCancel={!readOnly && !Me.accountant && p.deletedAt == null} text={text}
           onCancel={() => { setDetail(null); guard('إلغاء وصل', async () => { await softDelete('payments', p.id); ActLog.add('إلغاء وصل ' + money(p.amount)) }) }}
           onClose={() => setDetail(null)} locked={OldPay.locked(p)} onAdjust={!readOnly && !Me.accountant && p.deletedAt == null ? () => { setAdjust(p); setDetail(null) } : null} />

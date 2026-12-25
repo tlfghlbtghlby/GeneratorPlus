@@ -105,7 +105,7 @@ function DetailPage({ o, collected, onBack, reload }: { o: any; collected: numbe
         <h3 style={{ margin: '4px 0 0' }}>رمز الدخول</h3>
         <b style={{ fontSize: '1.125rem', color: 'var(--secondary)' }} dir="ltr">{code == null ? 'جارٍ التحميل...' : fmtCode(code)}</b>
         {code && <div className="row gap8"><Btn style={{ flex: 1 }} onClick={() => copyText(code)}>نسخ الرمز</Btn>
-          <Btn kind="out" style={{ flex: 1 }} onClick={() => shareText(`رمز دخولك كمحاسب في تطبيق مولدة بلس: ${fmtCode(code)}\nافتح التطبيق، اختر «أنا محاسب»، ثم «الرمز»، واكتب الرمز فقط. لا تشاركه مع أحد.`)}>مشاركة</Btn></div>}
+          <Btn kind="out" style={{ flex: 1 }} onClick={() => shareText(`رمز دخولك كمحاسب في تطبيق مولدة+: ${fmtCode(code)}\nافتح التطبيق، اختر «أنا محاسب»، ثم «الرمز»، واكتب الرمز فقط. لا تشاركه مع أحد.`)}>مشاركة</Btn></div>}
         <div className="row gap8"><Btn kind="out" style={{ flex: 1 }} onClick={async () => { try { await api.logoutAccountant(id); setMsg('سُجّل خروجه من كل أجهزته، والرمز كما هو') } catch { setMsg('تعذر تسجيل الخروج') } }}>تسجيل خروج</Btn>
           <Btn kind="out" style={{ flex: 1 }} onClick={() => setAsk('rot')}>تغيير الرمز</Btn></div>
         <Btn kind="out danger" full onClick={() => setAsk('del')}>حذف المحاسب</Btn>

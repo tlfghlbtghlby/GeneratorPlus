@@ -144,7 +144,7 @@ export function DuesTab() {
             <Card key={p.id} v style={{ borderRadius: 16, padding: '6px 4px 6px 14px' }}>
               <div className="row"><div className="w1"><b>{sub?.name ?? 'مشترك محذوف'}</b><div className="small">{money(p.amount)}{p.note.trim() ? ` • ${p.note}` : ''}</div></div>
                 <Btn kind="text" onClick={async () => {
-                  const t = receiptText('مولدة بلس', sub?.name ?? '', money(p.amount), monthLabel(month), { serial: sub?.serial ?? 0, amps: sub?.amps ?? 0, ampPrice: sub ? b.priceAt(sub.typeId, month) : 0, debt: sub ? b.debtTotal(sub) : -1, sub, book: b, at: p.createdAt })
+                  const t = receiptText('مولدة+', sub?.name ?? '', money(p.amount), monthLabel(month), { serial: sub?.serial ?? 0, amps: sub?.amps ?? 0, ampPrice: sub ? b.priceAt(sub.typeId, month) : 0, debt: sub ? b.debtTotal(sub) : -1, sub, book: b, at: p.createdAt })
                   toast(await printText(t, sub?.token ? STATEMENT_URL + sub.token : null))
                 }}>طباعة</Btn>
                 {OldPay.locked(p) ? (!Me.accountant && sub ? <Btn kind="text" onClick={() => setAdjusting(p)}>تعديل</Btn> : <span className="small sec" style={{ padding: '0 10px' }}>مقفلة</span>)

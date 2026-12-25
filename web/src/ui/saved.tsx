@@ -48,8 +48,8 @@ export function SavedScreen({ onDone, onOther }: { onDone: () => void; onOther: 
           {cur && gens.length > 1 && <Btn kind="text" size="sm" onClick={() => setSel(null)}>‹ كل المولدات</Btn>}
         </div>
         <div className="col" style={{ alignItems: 'center' }}>
-          <img src="/icon-512.png" width={58} height={58} style={{ borderRadius: 14 }} alt="مولدة بلس" />
-          <b className="small" style={{ color: 'var(--blue)' }}>مولدة بلس</b>
+          <img src="/icon-512.png" width={58} height={58} style={{ borderRadius: 14 }} alt="مولدة+" />
+          <b className="small" style={{ color: 'var(--blue)' }}>مولدة+</b>
           <Btn kind="text" size="sm" onClick={onOther}>حساب آخر</Btn>
         </div>
       </div>
