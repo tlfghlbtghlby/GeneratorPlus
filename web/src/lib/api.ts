@@ -137,6 +137,11 @@ export class Api {
   async softDeleteAll(table: string, deletedIso: string) {
     await this.call('PATCH', rest(`${table}?owner_id=eq.${this.userId}&deleted_at=is.null`), JSON.stringify({ deleted_at: deletedIso, edited_at: deletedIso }), true, 'return=minimal')
   }
+  /** Marks the given rows as deleted in a few requests (80 ids each) instead of one request per row. */
+  async softDeleteIds(table: string, ids: string[], deletedIso: string) {
+    for (let i = 0; i < ids.length; i += 80)
+      await this.call('PATCH', rest(`${table}?owner_id=eq.${this.userId}&id=in.(${ids.slice(i, i + 80).join(',')})`), JSON.stringify({ deleted_at: deletedIso, edited_at: deletedIso }), true, 'return=minimal')
+  }
   /** Erases rows for good on the server (only the owner may). Throws if the server refuses. */
   async deleteRows(table: string, col: string, ids: string[]) {
     for (let i = 0; i < ids.length; i += 80) {

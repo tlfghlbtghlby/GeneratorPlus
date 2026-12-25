@@ -78,6 +78,7 @@ export class SyncEngine {
       this.downTables = 0; this.downRows = 0; this.upDone = 0
       this.prog('down', 0, 'جاري استلام البيانات')
       await this.pull()
+      await this.settleDeleted()
       this.upTotal = 0
       for (const t of ['sub_types', 'boards', 'fuses', 'subscribers', 'payments', 'resources', 'ops_entries', 'manual_debts', 'amp_prices', 'wallet_entries'] as TName[]) this.upTotal += (await this.dirtyOf<any>(t)).length
       if (this.upTotal > 0) this.prog('up', 0, 'جاري رفع البيانات')
@@ -90,6 +91,27 @@ export class SyncEngine {
     } finally { this.busy = false }
   }
 
+  /** Deleted rows waiting to upload: ones the server never saw are simply dropped; the rest are marked deleted in bulk. */
+  private async settleDeleted() {
+    const all = ['payments', 'manual_debts', 'subscribers', 'fuses', 'boards', 'resources', 'ops_entries', 'wallet_entries', 'amp_prices', 'sub_types'] as TName[]
+    for (const t of all) {
+      this.check()
+      const tb = db().tbl(t)
+      await tb.toCollection().filter((r: any) => r.deletedAt != null && !r.pushed).delete()
+      const rows: any[] = await tb.toArray().then(l => l.filter((r: any) => r.dirty && r.deletedAt != null && r.pushed))
+      if (rows.length < 20) continue
+      const by = new Map<number, any[]>()
+      for (const r of rows) { const k = r.deletedAt as number; (by.get(k) ?? by.set(k, []).get(k)!).push(r) }
+      for (const [k, list] of by) {
+        this.check()
+        try {
+          await api.softDeleteIds(t, list.map(r => r.id), iso(this.editMs(k)))
+          const ids = list.map(r => r.id)
+          for (let i = 0; i < ids.length; i += 300) await tb.where('id').anyOf(ids.slice(i, i + 300)).modify((x: any) => { if (x.deletedAt === k) x.dirty = false })
+        } catch (e) { if (isOffline(e)) throw e }
+      }
+    }
+  }
   private dirtyOf<T>(t: TName): Promise<T[]> { return db().tbl(t).toArray().then(l => l.filter((r: any) => r.dirty && r.attempts < MAX_TRIES)) }
   private noCreatedPatch = false
   private subFields(s: SubscriberE) {
