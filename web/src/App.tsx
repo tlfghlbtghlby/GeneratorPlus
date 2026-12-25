@@ -73,6 +73,20 @@ export default function App() {
   return <div className="app"><div className="body">{body}</div><ToastHost /><ConfirmHost /></div>
 }
 
+function SyncStrip({ sync }: { sync: SyncEngine }) {
+  const [, tick] = useState(0)
+  useEffect(() => sync.subscribe(() => tick(x => x + 1)), [sync])
+  const st = sync.state
+  if (!st.running || !st.phase) return null
+  const up = st.phase === 'up'
+  return (
+    <div style={{ padding: '6px 14px 8px', background: 'var(--surface, transparent)' }}>
+      <div className="row" style={{ fontSize: '.8rem' }}><b className="w1">{up ? '⬆️ رفع: ' : '⬇️ استلام: '}<span className="sub">{st.detail}</span></b><b>{st.pct ?? 0}%</b></div>
+      <div style={{ height: 6, borderRadius: 3, background: 'color-mix(in srgb, var(--primary) 20%, transparent)', overflow: 'hidden', marginTop: 4 }}>
+        <div style={{ height: '100%', width: (st.pct ?? 0) + '%', background: up ? '#2E9E5B' : 'var(--primary)', transition: 'width .2s' }} /></div>
+    </div>)
+}
+
 function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, onTheme }: { profile: Profile | null; license: License; settings: RemoteSettings; onRefresh: () => void; onLogout: () => void; onRoleChange: (o: string | null) => void; onTheme: () => void }) {
   const limited = api.dataOwner != null
   const d = useMemo(() => openDb(api.userId!, limited), [limited])
@@ -156,6 +170,7 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
           {cur === 2 && <FinanceTab />}
           {cur === 3 && <SettingsTab onToggleTheme={onTheme} />}
         </div>
+        <SyncStrip sync={sync} />
         <nav className="nav">{tabs.map(([i, l, k]) => <button key={k} className={cur === k ? 'on' : ''} onClick={() => setTab(k)}><span className="i">{i}</span>{l}</button>)}</nav>
       </div>
     </Ctx.Provider>

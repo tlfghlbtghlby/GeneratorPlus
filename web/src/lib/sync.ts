@@ -3,7 +3,7 @@ import { db, dropClean, resetAttempts, put } from './db'
 import type { TName } from './db'
 import { AmpPriceE, BoardE, DebtE, FuseE, OpsE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE } from './types'
 
-export interface SyncState { running: boolean; lastOk: number; error: string }
+export interface SyncState { running: boolean; lastOk: number; error: string; phase?: 'down' | 'up'; pct?: number; detail?: string }
 const MAX_TRIES = 5, OVERLAP_MS = 120_000, PAGE = 500
 
 type T_ = { id: string; updatedAt: number }
@@ -29,6 +29,8 @@ export class SyncEngine {
     this.state = { running: false, lastOk: +(localStorage.getItem(this.key + 'lastOk') ?? 0), error: '' }
   }
   subscribe(f: () => void) { this.listeners.add(f); return () => { this.listeners.delete(f) } }
+  private upTotal = 0; private upDone = 0; private downTables = 0; private downRows = 0
+  private prog(phase: 'down' | 'up', pct: number, detail: string) { this.set({ ...this.state, running: true, error: '', phase, pct: Math.max(0, Math.min(100, Math.round(pct))), detail }) }
   private set(s: SyncState) { this.state = s; this.listeners.forEach(f => f()) }
   private get = (k: string) => localStorage.getItem(this.key + k)
   private setp = (k: string, v: string) => localStorage.setItem(this.key + k, v)
@@ -55,7 +57,13 @@ export class SyncEngine {
     try {
       this.set({ running: true, lastOk: this.state.lastOk, error: '' })
       if (force) await resetAttempts()
-      await this.pull(); await this.push(); await this.pushMore()
+      this.downTables = 0; this.downRows = 0; this.upDone = 0
+      this.prog('down', 0, 'جاري استلام البيانات')
+      await this.pull()
+      this.upTotal = 0
+      for (const t of ['sub_types', 'boards', 'fuses', 'subscribers', 'payments', 'resources', 'ops_entries', 'manual_debts', 'amp_prices', 'wallet_entries'] as TName[]) this.upTotal += (await this.dirtyOf<any>(t)).length
+      if (this.upTotal > 0) this.prog('up', 0, 'جاري رفع البيانات')
+      await this.push(); await this.pushMore()
       try { await this.pullPurged() } catch (e) { if (isOffline(e)) throw e }
       const now = Date.now(); this.setp('lastOk', String(now)); this.set({ running: false, lastOk: now, error: '' })
     } catch (e) {
@@ -73,6 +81,8 @@ export class SyncEngine {
   /** Marks are written in groups (one database change per group) so the screens do not refresh after every single row. */
   private async mark(t: TName, ok: T_[], failed: string[]) {
     if (!ok.length && !failed.length) return
+    this.upDone += ok.length
+    if (this.upTotal > 0) this.prog('up', 100 * this.upDone / this.upTotal, `جاري رفع البيانات (${this.upDone} من ${this.upTotal})`)
     const D = db()
     await D.transaction('rw', D.tbl(t), async () => {
       for (const r of ok) await D.tbl(t).where('id').equals(r.id).modify((x: any) => { x.pushed = true; x.attempts = 0; if (x.updatedAt === r.updatedAt) x.dirty = false })
@@ -170,11 +180,14 @@ export class SyncEngine {
       await D.transaction('rw', D.tables, async () => {
         for (const o of page) { await apply(o); const ts: string = o.updated_at; if (newest == null || ts > newest) newest = ts }
       })
+      this.downRows += page.length
+      this.prog('down', 100 * (this.downTables + Math.min(0.9, page.length / PAGE)) / 10, `جاري استلام البيانات (${this.downRows} سجل)`)
       if (newest != null) this.setp(key, newest)   // progress is kept, so an interrupted first download continues where it stopped
       if (page.length < PAGE) break
       offset += PAGE
     }
     if (newest != null) this.setp(key, newest)
+    this.downTables++
   }
   private del = (o: any) => (o.deleted_at == null ? null : api.parseServerTime(o.deleted_at))
 

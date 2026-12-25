@@ -56,6 +56,17 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
     </Dialog>)
 }
 
+export function SyncBar({ st }: { st: { phase?: 'down' | 'up'; pct?: number; detail?: string } }) {
+  const up = st.phase === 'up'
+  return (
+    <div className="col gap6">
+      <div className="row"><b className="w1" style={{ fontSize: '.9rem' }}>{up ? '⬆️ رفع' : '⬇️ استلام'}</b><b>{st.pct ?? 0}%</b></div>
+      <div style={{ height: 10, borderRadius: 5, background: 'color-mix(in srgb, var(--primary) 20%, transparent)', overflow: 'hidden' }}>
+        <div style={{ height: '100%', width: (st.pct ?? 0) + '%', background: up ? '#2E9E5B' : 'var(--primary)', transition: 'width .2s' }} /></div>
+      <div className="sub small">{st.detail ?? ''}</div>
+    </div>)
+}
+
 function SyncCard() {
   const { sync } = useApp()
   const [, tick] = useState(0)
@@ -69,6 +80,7 @@ function SyncCard() {
       <div className="sub small">آخر مزامنة: {last}</div>
       {st.error && <div className="err small">{st.error}</div>}
       <div className="sub small">بياناتك تُحفظ على الهاتف أولاً وتُرسل تلقائياً عند توفر الإنترنت.</div>
+      {st.running && <SyncBar st={st} />}
       <Btn full disabled={st.running} onClick={() => sync.run(true)} style={{ borderRadius: 14 }}>{st.running ? 'جاري المزامنة…' : 'مزامنة الآن'}</Btn>
     </div></Card>)
 }
