@@ -396,5 +396,8 @@ abstract class AppDb : RoomDatabase() {
 /** A credit balance carried over from a backup: kept as a payment row that is not cash and settles no debt. */
 const val CREDIT_MARK = "◈"
 val PaymentE.isCredit get() = note.startsWith(CREDIT_MARK)
+/** Money taken out of the credit ledger (paid back in cash, or used to pay a debt): the amount stays positive, the mark says which way it goes. */
+const val CREDIT_OUT = CREDIT_MARK + "−"
+val PaymentE.creditSigned get() = if (note.startsWith(CREDIT_OUT)) -amount else amount
 const val WAIVE_MARK = "⊘"
 val PaymentE.isWaive get() = note.startsWith(WAIVE_MARK)

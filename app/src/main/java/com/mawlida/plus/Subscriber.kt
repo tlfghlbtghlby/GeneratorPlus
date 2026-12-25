@@ -88,6 +88,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     var payFor by remember { mutableStateOf<DebtRow?>(null) }
     var debtOpt by remember { mutableStateOf<DebtRow?>(null) }
     var addDebt by remember { mutableStateOf(false) }
+    var creditOp by remember { mutableStateOf<String?>(null) }
     var multiPay by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<PaymentE?>(null) }
     var adjust by remember { mutableStateOf<PaymentE?>(null) }
@@ -140,7 +141,8 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             item {
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), modifier = Modifier.size(48.dp)) {
                             Box(contentAlignment = Alignment.Center) { Text("👛", fontSize = 22.sp) }
                         }
@@ -149,6 +151,22 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)) {
                             Text(money(b.balanceOf(s)), Modifier.padding(horizontal = 16.dp, vertical = 12.dp), fontWeight = FontWeight.Bold)
                         }
+                    }
+                    if (!readOnly && Me.can("pay") && b.balanceOf(s) > 0) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton({ creditOp = "out" }, shape = RoundedCornerShape(22.dp)) { Text("سحب من الرصيد") }
+                        if (!b.creditNet && autoFrom(s.note) != null && b.creditLedger(s) > 0 && b.debtTotal(s) > 0) OutlinedButton({ creditOp = "use" }, shape = RoundedCornerShape(22.dp)) { Text("تسديد من الرصيد") }
+                    }
+                    val ledger = b.ledgerOf(s)
+                    if (ledger.isNotEmpty()) {
+                        Text("سجل الرصيد", Modifier.padding(top = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ledger.take(12).forEach { p ->
+                            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(ymdOf(p.createdAt) + " · " + (p.note.removePrefix(CREDIT_OUT).removePrefix(CREDIT_MARK).trim().ifEmpty { "رصيد" }), Modifier.weight(1f), fontSize = 13.sp)
+                                Text((if (p.creditSigned < 0) "−" else "+") + money(p.amount), fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                                    color = if (p.creditSigned < 0) androidx.compose.ui.graphics.Color(0xFFC0392B) else androidx.compose.ui.graphics.Color(0xFF2E7D32))
+                            }
+                        }
+                    }
                     }
                 }
             }
@@ -227,6 +245,33 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     }
 
     if (multiPay) MultiPaySheet(s, b, debts, dao, scope) { multiPay = false }
+
+    creditOp?.let { mode ->
+        ModalBottomSheet(onDismissRequest = { creditOp = null }) {
+            val max = if (mode == "use") minOf(b.balanceOf(s), b.debtTotal(s)) else b.balanceOf(s)
+            var amount by remember { mutableStateOf(max.toString()) }
+            var err by remember { mutableStateOf("") }
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text((if (mode == "use") "تسديد من الرصيد" else "سحب من الرصيد") + " — ${s.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text((if (mode == "use") "يُخصم المبلغ من الرصيد ويُسدَّد به أقدم دين، ولا يُحسب كنقد جديد." else "يُخصم المبلغ من الرصيد عند إعطائه نقداً للمشترك.") + " الحد الأعلى ${money(max)}.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() }.take(10) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+                    label = { Text("المبلغ") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
+                Button({
+                    val a = amount.toLongOrNull()
+                    if (a == null || a <= 0) { err = "اكتب المبلغ"; return@Button }
+                    if (a > max) { err = "المبلغ أكبر من المتاح: ${money(max)}"; return@Button }
+                    val t = System.currentTimeMillis()
+                    scope.launch {
+                        if (mode == "use") dao.put(PaymentE(UUID.randomUUID().toString(), s.id, a, b.month, "$WAIVE_MARK تسديد من الرصيد", t + 1, t + 1, null, true, createdBy = Me.id))
+                        dao.put(PaymentE(UUID.randomUUID().toString(), s.id, a, b.month, CREDIT_OUT + (if (mode == "use") " تسديد دين" else " سحب نقدي"), t, t, null, true, createdBy = Me.id))
+                    }
+                    ActLog.add(ctx, (if (mode == "use") "تسديد من الرصيد " else "سحب من الرصيد ") + money(a) + " — " + s.name)
+                    creditOp = null
+                }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("تأكيد", fontSize = 17.sp) }
+            }
+        }
+    }
 
     if (addDebt) ModalBottomSheet(onDismissRequest = { addDebt = false }) {
         val now = Calendar.getInstance()
@@ -471,3 +516,5 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
         }
     }
 }
+
+private fun ymdOf(ms: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(ms))

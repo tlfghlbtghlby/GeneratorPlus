@@ -72,7 +72,7 @@ class Book(
     val res: List<ResourceE> = emptyList(), val wallet: List<WalletE> = emptyList(),
     val prices: List<AmpPriceE> = emptyList(), val manual: List<DebtE> = emptyList(),
     val boards: List<BoardE> = emptyList(), val fuses: List<FuseE> = emptyList(),
-    val removed: List<AmpPriceE> = emptyList()
+    val removed: List<AmpPriceE> = emptyList(), val creditNet: Boolean = false
 ) {
     /** Cash actually received; write-offs (مقطوع / مجاني) are kept apart and never counted as money. */
     /**
@@ -97,7 +97,7 @@ class Book(
     }
     val pays: List<PaymentE> = eff.filter { !it.isWaive && !it.isCredit }
     val waives: List<PaymentE> = eff.filter { it.isWaive && !it.isCredit }
-    private val storedCredit: Map<String, Long> = eff.filter { it.isCredit }.groupBy { it.subscriberId }.mapValues { e -> e.value.sumOf { it.amount } }
+    private val storedCredit: Map<String, Long> = eff.filter { it.isCredit }.groupBy { it.subscriberId }.mapValues { e -> e.value.sumOf { it.creditSigned } }
     private val price = types.associate { it.id to it.ampPrice }
     // Lookup tables built once per Book, so that big lists (hundreds of subscribers, thousands of payments) stay smooth.
     private val paysBySub: Map<String, List<PaymentE>> = (pays + waives).groupBy { it.subscriberId }
@@ -161,7 +161,9 @@ class Book(
         }
         }
         (manualBySub[s.id] ?: emptyList()).forEach { list.add(Ch(it.date, it.amount, it.id, it.note)) }
-        var rest = paidTotalBySub[s.id] ?: 0L
+        val led = storedCredit[s.id] ?: 0L
+        // credit ledger: taken off the debt only when the option is on; money paid out of a derived balance always counts
+        var rest = (paidTotalBySub[s.id] ?: 0L) + (if (creditNet) led else if (autoFrom(s.note) != null) 0L else minOf(0L, led))
         return list.sortedBy { it.date }.map { c ->
             val p = minOf(rest, c.amount); rest -= p
             DebtRow(c.date, c.amount, p, c.amount - p, c.manualId, c.note)
@@ -183,13 +185,19 @@ class Book(
     fun debts(s: SubscriberE): List<DebtRow> = charges(s).filter { it.left > 0 }
     fun debtTotal(s: SubscriberE) = debts(s).sumOf { it.left }
     /** Money paid beyond everything that was due. */
-    fun balanceOf(s: SubscriberE): Long =
-        if (autoFrom(s.note) != null) (storedCredit[s.id] ?: 0L)
-        else ((paidTotalBySub[s.id] ?: 0L) - charges(s).sumOf { it.due }).coerceAtLeast(0)
+    fun balanceOf(s: SubscriberE): Long {
+        val led = storedCredit[s.id] ?: 0L; val paid = paidTotalBySub[s.id] ?: 0L; val due = charges(s).sumOf { it.due }
+        // a subscriber brought from a backup keeps exactly his ledger balance (less his debt when the option is on)
+        return if (autoFrom(s.note) != null) (if (creditNet) led - maxOf(0L, due - paid) else led).coerceAtLeast(0)
+        else (paid + led - due).coerceAtLeast(0)
+    }
+    /** The credit ledger of one subscriber, newest first. */
+    fun ledgerOf(s: SubscriberE): List<PaymentE> = eff.filter { it.isCredit && it.subscriberId == s.id }.sortedByDescending { it.createdAt }
+    fun creditLedger(s: SubscriberE): Long = storedCredit[s.id] ?: 0L
     /** Credit shown for the month: the balance kept from a backup (plus any overpayment after the import), or the month's overpayment. */
     fun creditOf(s: SubscriberE): Long {
         val over = (paid(s) - due(s)).coerceAtLeast(0); val a = autoFrom(s.note)
-        return if (a != null) (storedCredit[s.id] ?: 0L) + (if (month >= a) over else 0L) else if (s in active) over else 0L
+        return if (a != null) (if (creditNet) balanceOf(s) else maxOf(0L, storedCredit[s.id] ?: 0L) + (if (month >= a) over else 0L)) else if (s in active) over else 0L
     }
     // the subscribers of the month: whoever has a due in it (one stopped later still counts for the months he was billed); free ones never
     val active = subs.filter { !it.isFree && (dueIn(it, month) > 0 || (autoFrom(it.note) == null && !isOff(it.note) && fixedStart(it) <= month)) }
@@ -304,7 +312,7 @@ fun OwnerShell(
     val removedAmps by dao.deletedAmps().collectAsState(initial = emptyList())
     var month by remember { mutableStateOf(currentMonth()) }
     var tab by remember { mutableStateOf(0) }
-    val book = remember(types, subs, pays, res, wallet, prices, manual, boards, fuses, removedAmps, month) { Book(types, subs, pays, month, res, wallet, prices, manual, boards, fuses, removedAmps) }
+    val book = remember(types, subs, pays, res, wallet, prices, manual, boards, fuses, removedAmps, month, LocalPrefs.creditNet(ctx)) { Book(types, subs, pays, month, res, wallet, prices, manual, boards, fuses, removedAmps, LocalPrefs.creditNet(ctx)) }
 
     val ops by dao.ops().collectAsState(initial = emptyList())
     val alerts = remember(ops) { if (limited) emptyList() else opsAlerts(ctx, ops) }

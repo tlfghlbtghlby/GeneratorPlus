@@ -60,6 +60,9 @@ object LocalPrefs {
     fun setAccName(c: Context, v: String) = sp(c).edit().putString("acc_name", v).apply()
     fun autoSync(c: Context) = sp(c).getBoolean("auto_sync", true)
     fun setAutoSync(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_sync", v).apply()
+    /** When on, a subscriber's credit balance is taken off his debt (the credit ledger itself is never touched). */
+    fun creditNet(c: Context) = sp(c).getBoolean("credit_net", false)
+    fun setCreditNet(c: Context, v: Boolean) = sp(c).edit().putBoolean("credit_net", v).apply()
     /** On by default as soon as a printer has been chosen, until the owner switches it off (or on) explicitly. */
     fun autoPrint(c: Context) = if (sp(c).contains("auto_print")) sp(c).getBoolean("auto_print", false) else printer(c).isNotEmpty()
     fun setAutoPrint(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_print", v).apply()

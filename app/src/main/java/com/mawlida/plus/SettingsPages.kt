@@ -185,6 +185,7 @@ fun ReceiptDesignPage(onBack: () -> Unit) {
 fun OtherSettingsPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     BackHandler { onBack() }
+    var credNet by remember { mutableStateOf(LocalPrefs.creditNet(ctx)) }
     var auto by remember { mutableStateOf(LocalPrefs.autoSync(ctx)) }
     var wa by remember { mutableStateOf(LocalPrefs.waOn(ctx)) }
     var guard by remember { mutableStateOf(LocalPrefs.guardOn(ctx)) }
@@ -199,6 +200,8 @@ fun OtherSettingsPage(onBack: () -> Unit) {
             CheckCard("تفعيل إرسال رسالة على الوتساب", wa) { wa = it }
             CheckCard("طلب البصمة عند الحذف الحرج", guard) { guard = it }
             CheckCard("طباعة الوصل تلقائياً بعد التسديد", autoPr) { autoPr = it }
+            CheckCard("حساب الرصيد من الدين", credNet) { credNet = it }
+            Text("عند التفعيل يُخصم رصيد المشترك من دينه تلقائياً. دفتر الرصيد يبقى محفوظاً كما هو، وعند الإطفاء يعود الحساب إلى وضعه السابق دون أي تغيير في البيانات.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("رسالة الوتساب", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
             Text("استخدم {الاسم} و{المبلغ} و{الشهر} وسيتم استبدالها تلقائياً.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(tpl, { tpl = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), minLines = 3)
@@ -209,7 +212,7 @@ fun OtherSettingsPage(onBack: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         SaveButton {
-            LocalPrefs.setAutoSync(ctx, auto); LocalPrefs.setWaOn(ctx, wa); LocalPrefs.setGuard(ctx, guard); LocalPrefs.setAutoPrint(ctx, autoPr)
+            LocalPrefs.setCreditNet(ctx, credNet); LocalPrefs.setAutoSync(ctx, auto); LocalPrefs.setWaOn(ctx, wa); LocalPrefs.setGuard(ctx, guard); LocalPrefs.setAutoPrint(ctx, autoPr)
             LocalPrefs.setTemplate(ctx, tpl.ifBlank { LocalPrefs.DEFAULT_TEMPLATE })
             LocalPrefs.setWaAfterPay(ctx, waPay); LocalPrefs.setPayTemplate(ctx, payTpl.ifBlank { LocalPrefs.DEFAULT_PAY_TEMPLATE }); onBack()
         }
