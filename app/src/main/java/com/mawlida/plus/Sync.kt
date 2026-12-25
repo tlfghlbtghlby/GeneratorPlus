@@ -83,7 +83,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
 
     private var upTotal = 0; private var upDone = 0; private var downTables = 0; private var downRows = 0
     private fun prog(phase: String, pct: Double, detail: String) { state.value = SyncState(true, state.value.lastOk, "", phase, pct.toInt().coerceIn(0, 100), detail) }
-    private fun upTick(n: Int) { upDone += n; if (upTotal > 0) prog("up", 100.0 * upDone / upTotal, "جاري رفع البيانات ($upDone من $upTotal)") }
+    private fun upTick(n: Int) { upDone += n; if (upTotal > 0) prog("up", 100.0 * minOf(upDone, upTotal) / upTotal, "جاري رفع البيانات (${minOf(upDone, upTotal)} من $upTotal)") }
 
     /** After a full reset: delete everything on the server in a few requests instead of uploading thousands of rows one by one. */
     suspend fun wipeOnServer(now: Long): Boolean {
@@ -149,7 +149,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             prog("down", 0.0, "جاري استلام البيانات")
             pull()
             settleDeleted()
-            upTotal = dao.dirtySubs(MAX_TRIES).size + dao.dirtyPays(MAX_TRIES).size
+            upTotal = dao.dirtySubs(MAX_TRIES).size + dao.dirtyPays(MAX_TRIES).size + dao.dirtyDebts(MAX_TRIES).size
             if (upTotal > 0) prog("up", 0.0, "جاري رفع البيانات")
             push()
             pushMore()
