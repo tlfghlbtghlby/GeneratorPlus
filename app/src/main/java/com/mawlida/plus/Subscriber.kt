@@ -289,7 +289,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
         val text = if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة بلس", s.name, money(p.amount), monthLabel(p.month),
             serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s), sub = s, book = b,
             at = p.createdAt, acct = who.takeIf { it != "المالك" } ?: "")
-        ReceiptSheet(p, s, b.typeName(s), b.priceAt(s.typeId, p.month), due, who, canCancel = !readOnly,
+        ReceiptSheet(p, s, b.typeName(s), b.priceAt(s.typeId, p.month), due, who, canCancel = !readOnly && !Me.accountant,
             onCancel = {
                 guard(ctx, "إلغاء وصل") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "إلغاء وصل ${money(p.amount)}") }
                 detail = null
