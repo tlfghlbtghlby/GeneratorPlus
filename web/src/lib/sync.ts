@@ -144,13 +144,14 @@ export class SyncEngine {
     } finally { await this.mark(t, ok, failed) }
   }
   /** New rows go up in batches of 200 (a restored backup has thousands); rows the batch did not take fall through to the per-row path. */
-  private async bulkNew<T extends { id: string; updatedAt: number; pushed?: boolean }>(t: TName, table: string, rows: T[], build: (r: T) => object, existingIsDone = false) {
+  private async bulkNew<T extends { id: string; updatedAt: number; pushed?: boolean }>(t: TName, table: string, rows: T[], build: (r: T) => object, existingIsDone = false, sendable: (r: T) => boolean = () => true) {
     const fresh = rows.filter(r => !r.pushed)
     for (let i = 0; i < fresh.length; i += 200) {
       this.check()
       const chunk = fresh.slice(i, i + 200)
       try {
-        const ok = await api.insertRows(table, chunk.map(build), !existingIsDone)
+        const send = chunk.filter(sendable)
+        const ok = send.length ? await api.insertRows(table, send.map(build), !existingIsDone) : new Set<string>()
         await this.mark(t, existingIsDone ? chunk : chunk.filter(r => ok.has(r.id)), [])
       } catch (e) { if (isOffline(e)) throw e }
     }
@@ -171,7 +172,7 @@ export class SyncEngine {
       await this.patchNew('fuses', f.id, f.updatedAt, { name: f.name, board_id: f.boardId, deleted_at: isoOrNull(f.deletedAt) })
     })
     await this.bulkNew('subscribers', 'subscribers', await this.dirtyOf<SubscriberE>('subscribers'), s => ({ ...this.subFields(s), id: s.id, owner_id: owner, created_at: iso(s.createdAt), edited_at: iso(this.editMs(s.updatedAt)) }))
-    await this.bulkNew('payments', 'payments', await this.dirtyOf<PaymentE>('payments'), p => ({ id: p.id, owner_id: owner, subscriber_id: p.subscriberId, amount: p.amount, month: p.month + '-01', note: p.note, paid_at: iso(p.createdAt), deleted_at: isoOrNull(p.deletedAt) }), true) // a payment can never be edited in the cloud, so one already there is done
+    await this.bulkNew('payments', 'payments', await this.dirtyOf<PaymentE>('payments'), p => ({ id: p.id, owner_id: owner, subscriber_id: p.subscriberId, amount: p.amount, month: p.month + '-01', note: p.note, paid_at: iso(p.createdAt), deleted_at: isoOrNull(p.deletedAt) }), true, p => p.amount > 0) // the cloud refuses a payment of zero (it spoils the whole batch); it changes no total so it stays local. A payment can never be edited in the cloud, so one already there is done
     await this.step('subscribers', await this.dirtyOf<SubscriberE>('subscribers'), async s => {
       const mutable = { name: s.name, phone: s.phone, amps: s.amps, serial: s.serial, notes: s.note,
         sub_type_id: s.typeId || null, board_id: s.boardId || null, fuse_id: s.fuseId || null,
@@ -184,6 +185,7 @@ export class SyncEngine {
       }
     })
     await this.step('payments', await this.dirtyOf<PaymentE>('payments'), async p => {
+      if (p.amount <= 0) return
       if (!p.pushed) await api.insertRow('payments', { id: p.id, owner_id: owner, subscriber_id: p.subscriberId, amount: p.amount, month: p.month + '-01', note: p.note, paid_at: iso(p.createdAt) })
       // A payment's amount can never be edited; only its deletion mark changes.
       if (p.pushed || p.deletedAt != null) await api.patchRow('payments', p.id, { deleted_at: isoOrNull(p.deletedAt) })
