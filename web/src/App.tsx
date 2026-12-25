@@ -62,7 +62,7 @@ export default function App() {
   const logout = useCallback(() => { api.logout(); setScr({ k: 'auth', msg: '' }) }, [])
 
   let body
-  if (scr.k === 'loading') body = <div className="loading"><span className="spin" /></div>
+  if (scr.k === 'loading') body = <div className="loading"><img src="/icon-512.png" width={88} height={88} style={{ borderRadius: 20 }} alt="" /></div>
   else if (scr.k === 'auth') body = <AuthScreen initialMessage={scr.msg} onDone={() => enter()} />
   else if (scr.k === 'maint') body = <NoticeScreen title="التطبيق في صيانة مؤقتة" body="نعمل على تحسين الخدمة، يرجى المحاولة بعد قليل." onRetry={enter} />
   else if (scr.k === 'locked') body = <LockedScreen settings={scr.settings} onRetry={enter} onLogout={logout} />
@@ -121,7 +121,7 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
 
   const visibleSubs = useMemo(() => (data && Me.accountant && Me.boardIds.size ? data.subs.filter(s => Me.boardIds.has(s.boardId)) : data?.subs ?? []), [data, Me.boardIds.size]) // eslint-disable-line
   const book = useMemo(() => data ? new Book(data.types, visibleSubs, data.pays, month, data.res, data.wallet, data.prices, data.manual, data.boards, data.fuses, data.removedAmps) : null, [data, visibleSubs, month])
-  if (!data || !book) return <div className="loading"><span className="spin" /></div>
+  if (!data || !book) return <div className="loading"><img src="/icon-512.png" width={88} height={88} style={{ borderRadius: 20 }} alt="" /></div>
   const alerts = limited ? [] : opsAlerts(data.ops)
   const ctx: AppCtx = { data, book, month, setMonth, limited, sync, profile, license, settings, onRefresh, onLogout, rerender: () => rerender(x => x + 1) }
   const tabs: [string, string, number][] = [['👥', 'قائمة المشتركين', 0]]

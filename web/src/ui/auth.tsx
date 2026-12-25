@@ -62,6 +62,7 @@ export function AuthScreen({ initialMessage, onDone }: { initialMessage: string;
   const eye = <Btn kind="text" size="sm" onClick={() => setShow(!show)}>{show ? 'إخفاء' : 'إظهار'}</Btn>
   return (
     <div className="grad scroll" style={{ minHeight: '100%', padding: '40px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
+      <img src="/icon-512.png" width={96} height={96} style={{ borderRadius: 22 }} alt="مولدة بلس" />
       <h1 style={{ margin: 0, fontSize: '1.75rem' }}>مولدة بلس</h1>
       <div className="sub">{isAcc && !register ? 'دخول المحاسب' : register ? 'أنشئ حسابك وابدأ تجربتك المجانية' : 'أهلاً بعودتك، سجّل دخولك للمتابعة'}</div>
       <Card style={{ width: '100%', maxWidth: 440, borderRadius: 24, padding: 18 }}>
