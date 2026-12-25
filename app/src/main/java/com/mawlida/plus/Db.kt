@@ -393,5 +393,8 @@ abstract class AppDb : RoomDatabase() {
 }
 
 /** A write-off (مقطوع / مجاني) is stored as a payment whose note starts with this mark; it settles a debt but is never cash. */
+/** A credit balance carried over from a backup: kept as a payment row that is not cash and settles no debt. */
+const val CREDIT_MARK = "◈"
+val PaymentE.isCredit get() = note.startsWith(CREDIT_MARK)
 const val WAIVE_MARK = "⊘"
 val PaymentE.isWaive get() = note.startsWith(WAIVE_MARK)

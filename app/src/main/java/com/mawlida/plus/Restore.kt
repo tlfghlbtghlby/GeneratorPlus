@@ -166,6 +166,18 @@ object MoliImport {
                 payRows.add(PaymentE(uid(it.s("id")), sub.id, it.l("amount"), monthOf(it, created),
                     note.trim() + (if (isDebtDue(it)) DEBT_PAY_TAG else ""), created, now, if (it.b("isCanceled")) ts(it.s("canceledAt"), now) else null, true))
             }
+            // credit balances kept in the backup: one stored balance per subscriber, apart from the debts
+            val credit = HashMap<String, Pair<Long, Long>>()
+            rows(db, "SubscriberCredit").forEach { c ->
+                if (c.b("isCanceled")) return@forEach
+                val sub = subById[c.s("subscriberId")] ?: return@forEach
+                val old = credit[sub.id] ?: (0L to 0L)
+                credit[sub.id] = (old.first + c.l("amount")) to maxOf(old.second, ts(c.s("createdAt"), now))
+            }
+            credit.forEach { (sid, v) ->
+                if (v.first > 0) payRows.add(PaymentE(uid("credit:$sid"), sid, v.first, if (lastDue.isNotEmpty()) lastDue else java.text.SimpleDateFormat("yyyy-MM").format(java.util.Date(now)),
+                    "$CREDIT_MARK رصيد سابق", v.second, now, null, true))
+            }
             bulk(payRows) { dao.putPays(it) }
             counts.add("التسديدات" to invoices.size)
 

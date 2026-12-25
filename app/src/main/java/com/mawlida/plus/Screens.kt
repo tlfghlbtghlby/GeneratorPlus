@@ -144,7 +144,7 @@ fun StatsTab(
 /** Subscribers who paid more than they owe this month. */
 @Composable
 fun CreditList(b: Book) {
-    val rows = b.active.map { it to (b.paid(it) - b.due(it)) }.filter { it.second > 0 }.sortedByDescending { it.second }
+    val rows = b.subs.map { it to b.creditOf(it) }.filter { it.second > 0 }.sortedByDescending { it.second }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("المشتركون أصحاب الرصيد", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))

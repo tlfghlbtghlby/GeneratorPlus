@@ -95,8 +95,9 @@ class Book(
             allPays.filter { !isAgg(it) || it.id in keep }
         }
     }
-    val pays: List<PaymentE> = eff.filter { !it.isWaive }
-    val waives: List<PaymentE> = eff.filter { it.isWaive }
+    val pays: List<PaymentE> = eff.filter { !it.isWaive && !it.isCredit }
+    val waives: List<PaymentE> = eff.filter { it.isWaive && !it.isCredit }
+    private val storedCredit: Map<String, Long> = eff.filter { it.isCredit }.groupBy { it.subscriberId }.mapValues { e -> e.value.sumOf { it.amount } }
     private val price = types.associate { it.id to it.ampPrice }
     // Lookup tables built once per Book, so that big lists (hundreds of subscribers, thousands of payments) stay smooth.
     private val paysBySub: Map<String, List<PaymentE>> = (pays + waives).groupBy { it.subscriberId }
@@ -183,7 +184,13 @@ class Book(
     fun debtTotal(s: SubscriberE) = debts(s).sumOf { it.left }
     /** Money paid beyond everything that was due. */
     fun balanceOf(s: SubscriberE): Long =
-        ((paidTotalBySub[s.id] ?: 0L) - charges(s).sumOf { it.due }).coerceAtLeast(0)
+        if (autoFrom(s.note) != null) (storedCredit[s.id] ?: 0L)
+        else ((paidTotalBySub[s.id] ?: 0L) - charges(s).sumOf { it.due }).coerceAtLeast(0)
+    /** Credit shown for the month: the balance kept from a backup (plus any overpayment after the import), or the month's overpayment. */
+    fun creditOf(s: SubscriberE): Long {
+        val over = (paid(s) - due(s)).coerceAtLeast(0); val a = autoFrom(s.note)
+        return if (a != null) (storedCredit[s.id] ?: 0L) + (if (month >= a) over else 0L) else if (s in active) over else 0L
+    }
     // the subscribers of the month: whoever has a due in it (one stopped later still counts for the months he was billed); free ones never
     val active = subs.filter { !it.isFree && (dueIn(it, month) > 0 || (autoFrom(it.note) == null && !isOff(it.note) && fixedStart(it) <= month)) }
     fun typeName(s: SubscriberE) = types.firstOrNull { it.id == s.typeId }?.name ?: "—"
@@ -193,7 +200,7 @@ class Book(
     val totalDue get() = active.sumOf { due(it) }
     val totalPaid: Long by lazy { pays.filter { it.month == month }.sumOf { it.amount } }
     val totalLeft get() = active.sumOf { left(it) }
-    val totalCredit get() = active.sumOf { (paid(it) - due(it)).coerceAtLeast(0) }
+    val totalCredit: Long by lazy { subs.sumOf { creditOf(it) } }
     /** Amps that are charged (paid for), amps given as gifts, and the real total delivered. */
     val paidAmps: Int by lazy { active.sumOf { ampsIn(it, month) } }
     /** What the month's cards show, as the other program does: payments made on the month's dues, plus what is still owed. */
