@@ -128,9 +128,9 @@ export class Api {
     return JSON.parse(await this.call('GET', rest(`${table}?select=*${f}&order=updated_at.asc,id.asc&limit=${limit}&offset=${offset}`)))
   }
   async insertRow(table: string, row: object) { await this.call('POST', rest(table), JSON.stringify(row), true, 'resolution=ignore-duplicates,return=minimal') }
-  /** Creates many rows in one request; returns the ids really created (rows already there are left alone). */
+  /** Sends many rows in one request. A row that already exists in the cloud (same id, e.g. a backup imported again) is updated instead of being skipped, so it counts as done at once. Returns the ids the cloud took. */
   async insertRows(table: string, rows: object[]): Promise<Set<string>> {
-    const r = await this.call('POST', rest(table), JSON.stringify(rows), true, 'resolution=ignore-duplicates,return=representation')
+    const r = await this.call('POST', rest(table), JSON.stringify(rows), true, 'resolution=merge-duplicates,return=representation')
     return new Set((JSON.parse(r.trim() || '[]') as any[]).map(x => x.id as string))
   }
   /** Marks every live row of the signed-in owner in one table as deleted, in a single request. */
