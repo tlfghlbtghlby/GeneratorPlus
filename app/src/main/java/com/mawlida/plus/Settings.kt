@@ -201,7 +201,7 @@ fun SettingsTab(
             var typed by remember { mutableStateOf("") }
             var busy by remember { mutableStateOf(false) }
             val need = LocalPrefs.gen(ctx).ifBlank { s.profile?.generatorName ?: "" }.trim()
-            val ok = need.isNotEmpty() && typed.trim() == need && !busy
+            val ok = need.isNotEmpty() && sameName(typed, need) && !busy
             val owing = remember(book) { book.subs.count { book.debtTotal(it) > 0 } }
             AlertDialog(
                 onDismissRequest = { if (!busy) dlg = "" },
@@ -253,7 +253,7 @@ fun SettingsTab(
             var err by remember { mutableStateOf("") }
             var typed by remember { mutableStateOf("") }
             val need = LocalPrefs.gen(ctx).ifBlank { s.profile?.generatorName ?: "" }.trim().ifBlank { "حذف" }
-            val ok = typed.trim() == need
+            val ok = sameName(typed, need)
             AlertDialog(
                 onDismissRequest = { dlg = "" },
                 title = { Text("حذف الحساب نهائياً") },
@@ -279,3 +279,23 @@ fun SettingsTab(
         "acc", "backup", "about" -> ToolDialogs(dlg, { dlg = it }, book, api, dao, scope)
     }
 }
+
+
+/** Compares typed names loosely: marks, spaces, punctuation and look-alike letters do not matter. */
+fun normName(s: String): String {
+    val n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC).lowercase()
+    val sb = StringBuilder()
+    for (c in n) {
+        val m = when (c) {
+            'أ', 'إ', 'آ', 'ٱ' -> 'ا'
+            'ى', 'ی', 'ئ' -> 'ي'
+            'ک' -> 'ك'
+            'ة', 'ہ', 'ھ' -> 'ه'
+            'ؤ' -> 'و'
+            else -> c
+        }
+        if (m.isLetterOrDigit()) sb.append(m)
+    }
+    return sb.toString()
+}
+fun sameName(a: String, b: String) = normName(a).isNotEmpty() && normName(a) == normName(b)
