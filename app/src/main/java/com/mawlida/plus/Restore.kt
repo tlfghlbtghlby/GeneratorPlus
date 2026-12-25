@@ -123,10 +123,11 @@ object MoliImport {
                 val extra = ArrayList<String>()
                 it.s("notes")?.let { n -> extra.add(n) }
                 if (it.l("amperDiscount") > 0) extra.add("خصم ${it.l("amperDiscount")} أمبير")
-                if (!it.b("isActive")) extra.add("غير مفعل")
+                val inactive = !it.b("isActive")
+                if (inactive) extra.add("غير مفعل")
                 val e = SubscriberE(uid(it.s("id")), it.l("index").toInt(), it.s("name") ?: "مشترك", it.s("phoneNumber") ?: "",
                     it.l("amperCount").toInt(), uid(it.s("subscriptionId")), extra.joinToString(" | "),
-                    ts(it.s("createdAt"), now), now, null, true,
+                    ts(it.s("createdAt"), now), now, if (inactive) now else null, true,   // inactive subscribers go to the recycle bin: not counted, not charged, history kept
                     boardId = it.s("boardId")?.let { x -> uid(x) } ?: "", fuseId = it.s("phaseId")?.let { x -> uid(x) } ?: "",
                     fixedAmount = it.l("fixedDueAmount"), isFree = it.b("isFree"), houseNumber = it.s("houseNumber") ?: "")
                 subById[it.s("id")] = e
@@ -136,7 +137,7 @@ object MoliImport {
             counts.add("المشتركون" to subs.size)
 
             // Payments (non-canceled invoices)
-            val invoices = rows(db, "Invoice").filter { !it.b("isCanceled") }
+            val invoices = rows(db, "Invoice")
             val payRows = ArrayList<PaymentE>()
             invoices.forEach {
                 val sub = subById[it.s("subscriberId")] ?: return@forEach
@@ -144,7 +145,7 @@ object MoliImport {
                 val note = "وصل ${it.s("number") ?: ""}" + if (method != "CASH") " ($method)" else ""
                 val created = ts(it.s("createdAt"), now)
                 payRows.add(PaymentE(uid(it.s("id")), sub.id, it.l("amount"), (it.s("rateDate") ?: "").take(7).ifEmpty { monthKeyOf(created) },
-                    note.trim(), created, now, null, true))
+                    note.trim(), created, now, if (it.b("isCanceled")) ts(it.s("canceledAt"), now) else null, true))
             }
             bulk(payRows) { dao.putPays(it) }
             counts.add("التسديدات" to invoices.size)
@@ -189,7 +190,8 @@ object MoliImport {
             bulk(expRows) { dao.putRes(it) }
             counts.add("المصاريف" to expenses.size)
 
-            val wallet = rows(db, "WalletTransaction").filter { !it.b("isCanceled") && !it.b("isReversed") }
+            // the wallet is what has not been settled yet; settled rows are history that was already handed over
+            val wallet = rows(db, "WalletTransaction").filter { !it.b("isCanceled") && !it.b("isReversed") && !it.b("isSettled") }
             val walRows = ArrayList<WalletE>()
             wallet.forEach {
                 val t = (it.s("type") ?: "").uppercase(Locale.US)
