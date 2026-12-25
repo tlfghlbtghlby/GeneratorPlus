@@ -100,6 +100,6 @@ export async function restoreFusesOf(b: string, da: number, now = Date.now()) { 
 export async function resetAttempts() { for (const t of TABLES) await db().tbl(t).toCollection().filter((r: any) => r.dirty).modify({ attempts: 0 }) }
 export async function existingIds(): Promise<Set<string>> {
   const s = new Set<string>()
-  for (const t of ['sub_types', 'subscribers', 'payments', 'resources', 'wallet_entries'] as TName[]) (await db().tbl(t).toCollection().primaryKeys()).forEach((k: string) => s.add(k))
+  for (const t of TABLES as readonly TName[]) (await db().tbl(t).toCollection().primaryKeys()).forEach((k: string) => s.add(k))
   return s
 }
