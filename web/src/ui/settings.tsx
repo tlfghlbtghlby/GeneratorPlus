@@ -306,13 +306,13 @@ export function SettingsTab({ onToggleTheme }: { onToggleTheme: () => void }) {
           <Btn key={m} kind={m === mode ? '' : 'out'} full onClick={() => { lp.setTheme(m); onToggleTheme(); setDlg('') }}>{l}</Btn>)}</Dialog>}
       {dlg === 'support' && <Dialog title="للتواصل والدعم" onClose={() => setDlg('')} actions={<Btn kind="text" onClick={() => setDlg('')}>إغلاق</Btn>}><ContactButtons s={settings} /></Dialog>}
       {dlg === 'about' && <Dialog title="مولدة بلس" onClose={() => setDlg('')} actions={<Btn kind="text" onClick={() => setDlg('')}>حسناً</Btn>}>إدارة مشتركي المولدة والتسديد بسهولة. بياناتك تُحفظ على جهازك أولاً وتُزامَن تلقائياً.</Dialog>}
-      {(dlg === 'zero' || dlg === 'wipe') && <DangerDialog wipe={dlg === 'wipe'} onClose={() => setDlg('')} onDone={() => sync.run()} />}
+      {(dlg === 'zero' || dlg === 'wipe') && <DangerDialog wipe={dlg === 'wipe'} onClose={() => setDlg('')} onDone={() => sync.run(true)} />}
       {dlg === 'delete' && <DeleteAccountDialog onClose={() => setDlg('')} onLogout={onLogout} />}
     </div>)
 }
 
 function DangerDialog({ wipe, onClose, onDone }: { wipe: boolean; onClose: () => void; onDone: () => void }) {
-  const { book, profile } = useApp()
+  const { book, profile, sync } = useApp()
   const need = (lp.gen() || profile?.generatorName || '').trim()
   const [typed, setTyped] = useState(''), [busy, setBusy] = useState(false)
   const ok = need !== '' && sameName(typed, need) && !busy
@@ -321,7 +321,7 @@ function DangerDialog({ wipe, onClose, onDone }: { wipe: boolean; onClose: () =>
     <Dialog title={wipe ? 'حذف جميع بيانات التطبيق' : 'تصفير رصيد جميع المشتركين'} onClose={() => !busy && onClose()} actions={<>
       <Btn kind="text danger" disabled={!ok} onClick={async () => {
         setBusy(true); const now = Date.now()
-        if (wipe) { await wipeAll(now); ActLog.add('حذف جميع بيانات التطبيق') }
+        if (wipe) { sync.stop(); await new Promise(r => setTimeout(r, 600)); await wipeAll(now); await sync.wipeOnServer(now); ActLog.add('حذف جميع بيانات التطبيق') }
         else {
           let n = 0
           for (const s of book.subs) { const d = book.debtTotal(s); if (d > 0) { await put('payments', { id: uuid(), subscriberId: s.id, amount: d, month: currentMonth(), note: WAIVE_MARK + ' تصفير الرصيد', createdAt: now + 1, updatedAt: now + 1, deletedAt: null, dirty: true, pushed: false, attempts: 0, createdBy: Me.id } as PaymentE); n++ } }

@@ -133,6 +133,10 @@ export class Api {
     const r = await this.call('POST', rest(table), JSON.stringify(rows), true, 'resolution=ignore-duplicates,return=representation')
     return new Set((JSON.parse(r.trim() || '[]') as any[]).map(x => x.id as string))
   }
+  /** Marks every live row of the signed-in owner in one table as deleted, in a single request. */
+  async softDeleteAll(table: string, deletedIso: string) {
+    await this.call('PATCH', rest(`${table}?owner_id=eq.${this.userId}&deleted_at=is.null`), JSON.stringify({ deleted_at: deletedIso, edited_at: deletedIso }), true, 'return=minimal')
+  }
   async patchRow(table: string, id: string, fields: object) { await this.call('PATCH', rest(`${table}?id=eq.${id}`), JSON.stringify(fields), true, 'return=minimal') }
   async patchRowIfNewer(table: string, id: string, fields: object, editedIso: string): Promise<boolean> {
     const r = await this.call('PATCH', rest(`${table}?id=eq.${id}&or=(edited_at.is.null,edited_at.lte.${editedIso})`), JSON.stringify(fields), true, 'return=representation')

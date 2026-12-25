@@ -22,6 +22,17 @@ export class SyncEngine {
   state: SyncState
   private listeners = new Set<() => void>()
   private busy = false
+  /** After a full reset: delete everything on the server in a few requests instead of uploading thousands of rows one by one. */
+  async wipeOnServer(now: number): Promise<boolean> {
+    if (!api.userId) return false
+    try {
+      const e = iso(this.editMs(now))
+      const all = ['payments', 'manual_debts', 'subscribers', 'fuses', 'boards', 'resources', 'ops_entries', 'wallet_entries', 'amp_prices', 'sub_types'] as TName[]
+      for (const t of all) await api.softDeleteAll(t, e)
+      for (const t of all) await db().tbl(t).toCollection().filter((r: any) => r.deletedAt === now).modify({ dirty: false })
+      return true
+    } catch { return false }
+  }
   private cancelled = false
   private paused = false
   /** Stops the running sync at the next safe point and keeps automatic syncing off until the owner presses «مزامنة الآن». */
