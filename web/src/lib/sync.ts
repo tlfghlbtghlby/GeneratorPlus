@@ -78,13 +78,14 @@ export class SyncEngine {
       this.downTables = 0; this.downRows = 0; this.upDone = 0
       this.prog('down', 0, 'جاري استلام البيانات')
       await this.pull()
+      this.settleErr = ''
       await this.settleDeleted()
       this.upTotal = 0
       for (const t of ['sub_types', 'boards', 'fuses', 'subscribers', 'payments', 'resources', 'ops_entries', 'manual_debts', 'amp_prices', 'wallet_entries'] as TName[]) this.upTotal += (await this.dirtyOf<any>(t)).length
       if (this.upTotal > 0) this.prog('up', 0, 'جاري رفع البيانات')
       await this.push(); await this.pushMore()
       try { await this.pullPurged() } catch (e) { if (isOffline(e)) throw e }
-      const now = Date.now(); this.setp('lastOk', String(now)); this.set({ running: false, lastOk: now, error: '' })
+      const now = Date.now(); this.setp('lastOk', String(now)); this.set({ running: false, lastOk: now, error: this.settleErr ? 'تعذر حذف السجلات المحذوفة من السيرفر: ' + this.settleErr : '' })
     } catch (e) {
       if (e instanceof Error && e.message === 'STOPPED') { this.set({ running: false, lastOk: this.state.lastOk, error: 'تم إيقاف المزامنة. اضغط «مزامنة الآن» لتشغيلها.' }); return }
       this.set({ running: false, lastOk: this.state.lastOk, error: e instanceof ApiException ? e.message : 'تعذرت المزامنة، سنعيد المحاولة تلقائياً' })
@@ -108,10 +109,11 @@ export class SyncEngine {
           await api.softDeleteIds(t, list.map(r => r.id), iso(this.editMs(k)))
           const ids = list.map(r => r.id)
           for (let i = 0; i < ids.length; i += 300) await tb.where('id').anyOf(ids.slice(i, i + 300)).modify((x: any) => { if (x.deletedAt === k) x.dirty = false })
-        } catch (e) { if (isOffline(e)) throw e }
+        } catch (e) { if (isOffline(e)) throw e; this.settleErr = e instanceof ApiException ? e.message : 'خطأ غير معروف' }
       }
     }
   }
+  private settleErr = ''
   private dirtyOf<T>(t: TName): Promise<T[]> { return db().tbl(t).toArray().then(l => l.filter((r: any) => r.dirty && r.attempts < MAX_TRIES)) }
   private noCreatedPatch = false
   private subFields(s: SubscriberE) {
