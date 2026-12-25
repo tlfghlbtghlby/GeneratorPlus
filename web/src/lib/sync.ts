@@ -80,6 +80,7 @@ export class SyncEngine {
       await this.pull()
       this.settleErr = ''
       await this.settleDeleted()
+      await this.markKnown()
       this.upTotal = 0
       for (const t of ['sub_types', 'boards', 'fuses', 'subscribers', 'payments', 'resources', 'ops_entries', 'manual_debts', 'amp_prices', 'wallet_entries'] as TName[]) this.upTotal += (await this.dirtyOf<any>(t)).length
       if (this.upTotal > 0) this.prog('up', 0, 'جاري رفع البيانات')
@@ -111,6 +112,21 @@ export class SyncEngine {
           for (let i = 0; i < ids.length; i += 300) await tb.where('id').anyOf(ids.slice(i, i + 300)).modify((x: any) => { if (x.deletedAt === k) x.dirty = false })
         } catch (e) { if (isOffline(e)) throw e; this.settleErr = e instanceof ApiException ? e.message : 'خطأ غير معروف' }
       }
+    }
+  }
+  /** A backup imported again has the same ids as before: rows the cloud already holds are marked done instead of being uploaded again. */
+  private async markKnown() {
+    for (const t of ['subscribers', 'payments', 'manual_debts'] as TName[]) {
+      this.check()
+      const tb = db().tbl(t)
+      const local: string[] = await tb.toArray().then(l => l.filter((r: any) => !r.pushed).map((r: any) => r.id as string))
+      if (local.length < 200) continue
+      try {
+        const there = new Set<string>()
+        for (let off = 0; ; off += 1000) { this.check(); const page = await api.listIds(t, off); page.forEach(i => there.add(i)); if (page.length < 1000) break }
+        const known = local.filter(i => there.has(i))
+        for (let i = 0; i < known.length; i += 300) await tb.where('id').anyOf(known.slice(i, i + 300)).modify((x: any) => { if (!x.pushed) { x.pushed = true; x.dirty = false } })
+      } catch (e) { if (isOffline(e)) throw e }
     }
   }
   private settleErr = ''

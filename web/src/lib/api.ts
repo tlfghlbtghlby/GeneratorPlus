@@ -127,6 +127,10 @@ export class Api {
     const f = since == null ? '' : '&updated_at=gte.' + encodeURIComponent(since)
     return JSON.parse(await this.call('GET', rest(`${table}?select=*${f}&order=updated_at.asc,id.asc&limit=${limit}&offset=${offset}`)))
   }
+  /** One page of the ids that exist for this owner (deleted ones included), used to skip uploading what the cloud already has. */
+  async listIds(table: string, offset: number, limit = 1000): Promise<string[]> {
+    return (JSON.parse(await this.call('GET', rest(`${table}?select=id&order=id.asc&limit=${limit}&offset=${offset}`)) || '[]') as any[]).map(x => x.id as string)
+  }
   async insertRow(table: string, row: object) { await this.call('POST', rest(table), JSON.stringify(row), true, 'resolution=ignore-duplicates,return=minimal') }
   /** Sends many rows in one request. A row that already exists in the cloud (same id, e.g. a backup imported again) is updated instead of being skipped, so it counts as done at once. Returns the ids the cloud took. */
   async insertRows(table: string, rows: object[], merge = true): Promise<Set<string>> {
