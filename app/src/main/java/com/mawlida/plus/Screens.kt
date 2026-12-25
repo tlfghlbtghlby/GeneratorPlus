@@ -84,8 +84,8 @@ fun StatsTab(
         return
     }
     val billable = b.active.filter { b.due(it) > 0 }
-    val paidCount = billable.count { b.left(it) == 0L }
-    val unpaidCount = billable.size - paidCount
+    val paidCount = billable.count { b.paid(it) > 0 }
+    val unpaidCount = billable.count { b.left(it) > 0 }
     val total = billable.size.coerceAtLeast(1)
     val red = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFE57373) else Color(0xFFC0392B)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -113,13 +113,13 @@ fun StatsTab(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                RingCard("تم التسديد", paidCount.toFloat() / total, MaterialTheme.colorScheme.primary, paidCount, b.totalPaid,
+                RingCard("تم التسديد", paidCount.toFloat() / total, MaterialTheme.colorScheme.primary, paidCount, b.cardPaid,
                     Modifier.weight(1f)) { page = 1 }
                 RingCard("مستحق التسديد", unpaidCount.toFloat() / total, red, unpaidCount, b.totalLeft,
                     Modifier.weight(1f)) { page = 1 }
             }
         }
-        item { BigCard("المبلغ الكلي", money(b.totalDue), Modifier.fillMaxWidth()) }
+        item { BigCard("المبلغ الكلي", money(b.cardPaid + b.totalLeft), Modifier.fillMaxWidth()) }
         if (!limited || Me.can("wallet")) item { BigCard("المحفظة", money(b.walletBalance), Modifier.fillMaxWidth().clickable { page = 2 }) }
         item { BigCard("مجموع أرصدة المشتركين المتبقية", money(b.totalCredit), Modifier.fillMaxWidth().clickable { page = 3 }) }
         item { OutlinedButton({ page = 1 }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp)) {

@@ -20,8 +20,22 @@ data class SubTypeE(
 /** A subscriber the owner stopped: kept in the list (grey, marked) but not billed or counted. Stored as the first character of the note, so every device and the server carry it without a new column. */
 const val OFF_MARK = "⛔"
 fun isOff(note: String) = note.startsWith(OFF_MARK)
-fun plainNote(note: String) = if (note.startsWith(OFF_MARK)) note.removePrefix(OFF_MARK).trim() else note
-fun withOff(note: String, off: Boolean) = ((if (off) "$OFF_MARK " else "") + plainNote(note).trim()).trim()
+/** Subscribers brought in from a backup carry their dues as saved records; automatic monthly charges start from the month written here ("⏩2027-01⏩"). */
+private val AUTO_RE = Regex("^(?:⛔\\s*)?⏩(\\d{4}-\\d{2})⏩\\s*")
+fun autoFrom(note: String): String? = AUTO_RE.find(note)?.groupValues?.get(1)
+fun plainNote(note: String): String {
+    val t = if (note.startsWith(OFF_MARK)) note.removePrefix(OFF_MARK).trim() else note
+    return t.replace(Regex("^⏩\\d{4}-\\d{2}⏩\\s*"), "")
+}
+/** keepFrom is the subscriber's previous note, so editing him does not lose the billing start. */
+fun withOff(note: String, off: Boolean, keepFrom: String = ""): String {
+    val a = autoFrom(if (keepFrom.isNotEmpty()) keepFrom else note)
+    return ((if (off) "$OFF_MARK " else "") + (if (a != null) "⏩$a⏩ " else "") + plainNote(note).trim()).trim()
+}
+/** A saved monthly due of a subscriber ("اشتراك 8 أمبير"); payments of older debts are tagged so they do not count in a month's cards. */
+val SUB_DUE_RE = Regex("^اشتراك (\\d+) أمبير")
+const val DEBT_PAY_TAG = " (دين)"
+fun isDebtPay(note: String) = note.endsWith(DEBT_PAY_TAG)
 
 @Entity(tableName = "subscribers")
 data class SubscriberE(

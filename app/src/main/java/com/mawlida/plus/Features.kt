@@ -103,6 +103,13 @@ class Book(
     private val paidTotalBySub: Map<String, Long> = paysBySub.mapValues { e -> e.value.sumOf { it.amount } }
     private val manualBySub: Map<String, List<DebtE>> = manual.groupBy { it.subscriberId }
     private val pricesByType: Map<String, List<AmpPriceE>> = prices.groupBy { it.typeId }
+    /** Saved monthly dues (amount, amps), key = subscriber|month. */
+    private val subDues: Map<String, Pair<Long, Int>> = HashMap<String, Pair<Long, Int>>().also { m ->
+        manual.forEach { d -> SUB_DUE_RE.find(d.note)?.let { r ->
+            val k = d.subscriberId + "|" + d.date.take(7); val c = m[k]
+            m[k] = Pair((c?.first ?: 0L) + d.amount, (c?.second ?: 0) + r.groupValues[1].toInt())
+        } }
+    }
     private val chargeCache = java.util.concurrent.ConcurrentHashMap<SubscriberE, List<DebtRow>>()
     private val priceCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** Price for a month = sum of all pricings added for that month (e.g. 6000 then another 5000); if none, the type's base price. */
@@ -115,24 +122,30 @@ class Book(
         val k = monthKeyOf(s.createdAt)
         return if (c.get(java.util.Calendar.DAY_OF_MONTH) == 1) k else shiftMonth(k, 1)
     }
-    fun dueIn(s: SubscriberE, m: String) = if (s.isFree || isOff(s.note)) 0L else if (s.fixedAmount > 0) (if (m >= fixedStart(s)) s.fixedAmount else 0L) else if (m >= fixedStart(s)) s.amps.toLong() * priceAt(s.typeId, m) else 0L
-    fun paidIn(s: SubscriberE, m: String) = (paysBySub[s.id] ?: emptyList()).filter { it.month == m }.sumOf { it.amount }
+    /** Automatic charges start here: after the last due saved by a backup import, otherwise his first full month. */
+    fun chargeStart(s: SubscriberE): String { val a = autoFrom(s.note); val f = fixedStart(s); return if (a != null && a > f) a else f }
+    private fun autoDue(s: SubscriberE, m: String): Long =
+        if (s.isFree || isOff(s.note) || m < chargeStart(s)) 0L else if (s.fixedAmount > 0) s.fixedAmount else s.amps.toLong() * priceAt(s.typeId, m)
+    fun dueIn(s: SubscriberE, m: String) = autoDue(s, m) + (subDues[s.id + "|" + m]?.first ?: 0L)
+    /** Amps of his due in a month: as saved when it was issued, not as they are today. */
+    fun ampsIn(s: SubscriberE, m: String): Int = (subDues[s.id + "|" + m]?.second ?: 0) + (if (autoDue(s, m) > 0) s.amps else 0)
+    fun paidIn(s: SubscriberE, m: String) = (paysBySub[s.id] ?: emptyList()).filter { it.month == m && !isDebtPay(it.note) }.sumOf { it.amount }
     /** Every pricing added for the subscriber's type is its own charge (dated), never merged; payments settle the oldest first. */
     private class Ch(val date: String, val amount: Long, val manualId: String? = null, val note: String = "")
     fun charges(s: SubscriberE): List<DebtRow> = chargeCache.getOrPut(s) { computeCharges(s) }
     private fun computeCharges(s: SubscriberE): List<DebtRow> {
-        val start = fixedStart(s); val end = currentMonth()
+        val start = chargeStart(s); val end = currentMonth(); val from = autoFrom(s.note)
         val since = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(s.createdAt))
         fun full(m: String) = if (m.length == 7) "$m-01" else m
         // pricings dated before the subscriber joined are not charged to him automatically; the owner adds a manual debt instead
         val typePrices = pricesByType[s.typeId] ?: emptyList()
-        val own = typePrices.filter { it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) }
+        val own = typePrices.filter { it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) && (from == null || it.month.take(7) >= from) }
         val list = ArrayList<Ch>()
         if (s.isFree || isOff(s.note)) {
             // free or inactive subscription: no automatic charges (manual debts still apply)
         } else if (s.fixedAmount > 0) {
             // charged on the 1st of every month, starting from the first month-start on or after the subscription date
-            var m = fixedStart(s); var n = 0
+            var m = start; var n = 0
             while (m <= end && n < 240) { list.add(Ch("$m-01", s.fixedAmount)); m = shiftMonth(m, 1); n++ }
         } else {
         own.forEach { list.add(Ch(full(it.month), s.amps.toLong() * it.price)) }
@@ -156,10 +169,10 @@ class Book(
     /** Pricings the owner deleted that would have applied to this subscriber (shown struck through; what he already paid simply becomes balance). */
     fun removedFor(s: SubscriberE): List<DebtRow> {
         if (s.isFree || isOff(s.note) || s.fixedAmount > 0) return emptyList()
-        val start = monthKeyOf(s.createdAt); val end = currentMonth()
+        val start = monthKeyOf(s.createdAt); val end = currentMonth(); val from = autoFrom(s.note)
         val since = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(s.createdAt))
         fun full(m: String) = if (m.length == 7) "$m-01" else m
-        return removed.filter { it.typeId == s.typeId && it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) }
+        return removed.filter { it.typeId == s.typeId && it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) && (from == null || it.month.take(7) >= from) }
             .sortedBy { it.month }.map { DebtRow(full(it.month), s.amps.toLong() * it.price, 0, 0) }
     }
     /** Months whose only pricing was deleted, so payments recorded against them are shown struck through too. */
@@ -171,8 +184,8 @@ class Book(
     /** Money paid beyond everything that was due. */
     fun balanceOf(s: SubscriberE): Long =
         ((paidTotalBySub[s.id] ?: 0L) - charges(s).sumOf { it.due }).coerceAtLeast(0)
-    // like the other program: a subscriber counts from his first full month, and free subscribers are not counted
-    val active = subs.filter { !it.isFree && !isOff(it.note) && fixedStart(it) <= month }
+    // the subscribers of the month: whoever has a due in it (one stopped later still counts for the months he was billed); free ones never
+    val active = subs.filter { !it.isFree && (dueIn(it, month) > 0 || (autoFrom(it.note) == null && !isOff(it.note) && fixedStart(it) <= month)) }
     fun typeName(s: SubscriberE) = types.firstOrNull { it.id == s.typeId }?.name ?: "—"
     fun due(s: SubscriberE) = dueIn(s, month)
     fun paid(s: SubscriberE) = paidIn(s, month)
@@ -182,7 +195,9 @@ class Book(
     val totalLeft get() = active.sumOf { left(it) }
     val totalCredit get() = active.sumOf { (paid(it) - due(it)).coerceAtLeast(0) }
     /** Amps that are charged (paid for), amps given as gifts, and the real total delivered. */
-    val paidAmps get() = active.sumOf { it.amps }
+    val paidAmps: Int by lazy { active.sumOf { ampsIn(it, month) } }
+    /** What the month's cards show, as the other program does: payments made on the month's dues, plus what is still owed. */
+    val cardPaid: Long by lazy { active.sumOf { paid(it) } }
     val giftAmps get() = active.sumOf { it.giftAmps }
     val totalAmps get() = paidAmps + giftAmps
     val totalExpenses get() = res.filter { it.month == month }.sumOf { it.amount }

@@ -224,6 +224,16 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             upTick(ok.size)
         } catch (e: ApiException) { if (offline(e)) throw e }
 
+        for (chunk in dao.dirtyDebts(MAX_TRIES).filter { !it.pushed }.chunked(200)) try {
+            check()
+            val arr = JSONArray()
+            chunk.forEach { a -> arr.put(JSONObject().put("id", a.id).put("owner_id", owner).put("subscriber_id", a.subscriberId).put("amount", a.amount)
+                .put("due_date", a.date).put("note", a.note).put("edited_at", iso(editMs(a.updatedAt)))) }
+            val ok = api.insertRows("manual_debts", arr)
+            chunk.filter { it.id in ok }.forEach { dao.debtPushed(it.id); dao.debtClean(it.id, it.updatedAt) }
+            upTick(ok.size)
+        } catch (e: ApiException) { if (offline(e)) throw e }
+
         for (s in dao.dirtySubs(MAX_TRIES)) try {
             check()
             val mutable = JSONObject().put("name", s.name).put("phone", s.phone).put("amps", s.amps)

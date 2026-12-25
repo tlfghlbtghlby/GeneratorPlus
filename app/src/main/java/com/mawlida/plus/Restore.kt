@@ -116,6 +116,14 @@ object MoliImport {
             counts.add("التسعيرات" to rates.size)
             val rateById = rates.associateBy { it.s("id") }
 
+            // every due of the backup is saved as it was issued; automatic charges only begin the month after the last one
+            var lastDue = ""
+            rows(db, "RateDue").forEach { d ->
+                if (d.b("isCanceled") || d.s("type") != "SUBSCRIPTION") return@forEach
+                val m = rateById[d.s("rateId")]?.s("date")?.take(7) ?: ""
+                if (m > lastDue) lastDue = m
+            }
+            val autoMonth = if (lastDue.isNotEmpty()) shiftMonth(lastDue, 1) else ""
             val subs = rows(db, "Subscriber")
             val subById = HashMap<String?, SubscriberE>()
             val subRows = ArrayList<SubscriberE>()
@@ -125,7 +133,7 @@ object MoliImport {
                 if (it.l("amperDiscount") > 0) extra.add("خصم ${it.l("amperDiscount")} أمبير")
                 val inactive = !it.b("isActive")
                 val e = SubscriberE(uid(it.s("id")), it.l("index").toInt(), it.s("name") ?: "مشترك", it.s("phoneNumber") ?: "",
-                    it.l("amperCount").toInt(), uid(it.s("subscriptionId")), withOff(extra.joinToString(" | "), inactive),
+                    it.l("amperCount").toInt(), uid(it.s("subscriptionId")), withOff((if (autoMonth.isNotEmpty() && !it.b("isFree")) "⏩$autoMonth⏩ " else "") + extra.joinToString(" | "), inactive),
                     ts(it.s("createdAt"), now), now, null, true,   // inactive subscribers stay in the list (grey, marked): not counted, not charged
                     boardId = it.s("boardId")?.let { x -> uid(x) } ?: "", fuseId = it.s("phaseId")?.let { x -> uid(x) } ?: "",
                     fixedAmount = it.l("fixedDueAmount"), isFree = it.b("isFree"), houseNumber = it.s("houseNumber") ?: "")
@@ -140,42 +148,44 @@ object MoliImport {
             val dueById = rows(db, "RateDue").associateBy { it.s("id") }
             // a payment with no month of its own (paying an old debt) belongs to the month of the due it settles
             fun monthOf(o: Map<String, Any?>, created: Long): String {
-                (o.s("rateDate") ?: "").take(7).takeIf { it.isNotEmpty() }?.let { return it }
                 val d = dueById[o.s("rateDueId")]
-                return (d?.s("rateId")?.let { rateById[it]?.s("date")?.take(7) } ?: d?.s("createdAt")?.take(7)) ?: monthKeyOf(created)
+                if (d != null) {
+                    if (d.s("type") == "SUBSCRIPTION") rateById[d.s("rateId")]?.s("date")?.take(7)?.let { return it }
+                    else d.s("createdAt")?.take(7)?.takeIf { it.isNotEmpty() }?.let { return it }
+                }
+                (o.s("rateDate") ?: "").take(7).takeIf { it.isNotEmpty() }?.let { return it }
+                return monthKeyOf(created)
             }
+            fun isDebtDue(o: Map<String, Any?>) = dueById[o.s("rateDueId")]?.let { it.s("type") != "SUBSCRIPTION" } ?: false
             val payRows = ArrayList<PaymentE>()
             invoices.forEach {
                 val sub = subById[it.s("subscriberId")] ?: return@forEach
                 val method = it.s("paymentMethod") ?: "CASH"
-                val note = "وصل ${it.s("number") ?: ""}" + if (method != "CASH") " ($method)" else ""
+                val note = "وصل ${it.s("number") ?: ""}" + (if (method != "CASH") " ($method)" else "")
                 val created = ts(it.s("createdAt"), now)
                 payRows.add(PaymentE(uid(it.s("id")), sub.id, it.l("amount"), monthOf(it, created),
-                    note.trim(), created, now, if (it.b("isCanceled")) ts(it.s("canceledAt"), now) else null, true))
+                    note.trim() + (if (isDebtDue(it)) DEBT_PAY_TAG else ""), created, now, if (it.b("isCanceled")) ts(it.s("canceledAt"), now) else null, true))
             }
             bulk(payRows) { dao.putPays(it) }
             counts.add("التسديدات" to invoices.size)
 
-            // Dues: derived charges come from the pricing; anything beyond that becomes a manual debt
-            var extraDebts = 0; var canceledDues = 0
+            // Dues: every one is saved as issued (a month's due keeps its amps and amount even if the subscriber changes later)
+            var canceledDues = 0
             val debtRows = ArrayList<DebtE>()
             rows(db, "RateDue").forEach { d ->
                 if (d.b("isCanceled")) { canceledDues++; return@forEach }
+                if (d.l("amount") <= 0) return@forEach
                 val sub = subById[d.s("subscriberId")] ?: return@forEach
-                if (sub.fixedAmount > 0 || sub.isFree) return@forEach
                 val rate = rateById[d.s("rateId")]
+                val sd = d.s("type") == "SUBSCRIPTION"
                 val since = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date(sub.createdAt))
-                val rateDate = rate?.s("date")?.take(10)
-                val derived = if (!isOff(sub.note) && rate != null && rateDate != null && rateDate >= since) sub.amps.toLong() * rate.l("amperCost") else 0L
-                val extra = d.l("amount") - derived
-                if (extra > 0) {
-                    val date = rateDate ?: (d.s("createdAt") ?: "").take(10).ifEmpty { since }
-                    debtRows.add(DebtE(uid("due:" + d.s("id")), sub.id, extra, date, d.s("description") ?: "مستحق مستورد", now, null, true))
-                    extraDebts++
-                }
+                val date = (if (sd) rate?.s("date")?.take(10) else null) ?: (d.s("createdAt") ?: "").take(10).ifEmpty { since }
+                val amps = d.l("amperCount").toInt().takeIf { it > 0 } ?: sub.amps
+                val note = if (sd) "اشتراك $amps أمبير" else (d.s("description") ?: if (d.s("type") == "OLD_VERSION") "دين سابق" else "دين مستورد")
+                debtRows.add(DebtE(uid("due:" + d.s("id")), sub.id, d.l("amount"), date, note, now, null, true))
             }
             bulk(debtRows) { dao.putDebts(it) }
-            if (extraDebts > 0) counts.add("ديون إضافية" to extraDebts)
+            counts.add("المستحقات" to debtRows.size)
             if (canceledDues > 0) notes.add("تم تجاهل $canceledDues مستحق ملغي")
 
             val expenses = rows(db, "Expense")
