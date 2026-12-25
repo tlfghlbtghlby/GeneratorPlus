@@ -96,6 +96,8 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     BackHandler { onBack() }
     val allCharges = b.charges(s)
     val debts = allCharges.filter { it.left > 0 }
+    val cancelled by dao.deletedPayments().collectAsState(initial = emptyList())
+    val myCancelled = cancelled.filter { it.subscriberId == s.id }
     val myPays = (b.pays + b.waives).filter { it.subscriberId == s.id }.sortedByDescending { it.createdAt }
     val type = b.types.firstOrNull { it.id == s.typeId }
     val date = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date(s.createdAt))
@@ -197,6 +199,10 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                 ActionCard(if (p.isWaive) "⊘" else "✓", (if (p.isWaive) "إعفاء " else "") + money(p.amount), showDate(p.month) + if (p.isWaive) " • " + p.note.removePrefix(WAIVE_MARK).trim() else "",
                     struck = dead, note = if (dead) "حُذفت تسعيرة هذا الشهر من قبل المالك، والمبلغ محسوب في رصيده" else "") { detail = p }
             }
+            if (myCancelled.isNotEmpty()) {
+                item { Spacer(Modifier.height(4.dp)); Text("الوصولات الملغية", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+                items(myCancelled, key = { "x" + it.id }) { p -> ActionCard("✕", money(p.amount), showDate(p.month)) { detail = p } }
+            }
         }
     }
 
@@ -278,7 +284,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
         val text = if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة بلس", s.name, money(p.amount), monthLabel(p.month),
             serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s), sub = s, book = b,
             at = p.createdAt, acct = who.takeIf { it != "المالك" } ?: "")
-        ReceiptSheet(p, s, b.typeName(s), b.priceAt(s.typeId, p.month), due, who, canCancel = !readOnly && !Me.accountant,
+        ReceiptSheet(p, s, b.typeName(s), b.priceAt(s.typeId, p.month), due, who, canCancel = !readOnly && !Me.accountant && p.deletedAt == null,
             onCancel = {
                 guard(ctx, "إلغاء وصل") { scope.launch { dao.deletePayment(p.id, System.currentTimeMillis()) }; ActLog.add(ctx, "إلغاء وصل ${money(p.amount)}") }
                 detail = null
@@ -292,7 +298,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             onShare = { if (s.phone.isNotBlank()) openLink(ctx, waLink(s.phone, text)) else shareText(ctx, text) },
             onClose = { detail = null },
             locked = OldPay.locked(ctx, p),
-            onAdjust = if (!readOnly && !Me.accountant) ({ adjust = p; detail = null }) else null)
+            onAdjust = if (!readOnly && !Me.accountant && p.deletedAt == null) ({ adjust = p; detail = null }) else null)
     }
     adjust?.let { p -> AdjustPayDialog(p, s, dao, scope) { adjust = null } }
 }
