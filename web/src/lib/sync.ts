@@ -200,6 +200,7 @@ export class SyncEngine {
       if (!e.pushed) await api.insertRow('ops_entries', { id: e.id, owner_id: owner, kind: e.kind, value: e.value, note: e.note })
       if (e.pushed || e.deletedAt != null) await api.patchRow('ops_entries', e.id, { deleted_at: isoOrNull(e.deletedAt) })
     })
+    await this.bulkNew('manual_debts', 'manual_debts', await this.dirtyOf<DebtE>('manual_debts'), a => ({ id: a.id, owner_id: owner, subscriber_id: a.subscriberId, amount: a.amount, due_date: a.date, note: a.note, edited_at: iso(this.editMs(a.updatedAt)) }))
     await this.step('manual_debts', await this.dirtyOf<DebtE>('manual_debts'), async a => {
       if (!a.pushed) await this.insertEd('manual_debts', a.updatedAt, { id: a.id, owner_id: owner, subscriber_id: a.subscriberId, amount: a.amount, due_date: a.date, note: a.note })
       await this.patchNew('manual_debts', a.id, a.updatedAt, { amount: a.amount, due_date: a.date, note: a.note, deleted_at: isoOrNull(a.deletedAt) })
