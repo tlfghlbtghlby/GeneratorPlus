@@ -1,4 +1,4 @@
-import { AmpPriceE, BoardE, DebtE, DebtRow, FuseE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE, WRow, isOff, isWaive } from './types'
+import { AmpPriceE, BoardE, DebtE, DebtRow, FuseE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE, WRow, SUB_DUE_RE, autoFrom, isDebtPay, isOff, isWaive } from './types'
 import { currentMonth, monthKeyOf, shiftMonth, ymd } from './util'
 
 class Ch { constructor(public date: string, public amount: number, public manualId: string | null = null, public note = '') {} }
@@ -16,6 +16,7 @@ export class Book {
   private paidTotal = new Map<string, number>()
   private manualBySub = new Map<string, DebtE[]>()
   private pricesByType = new Map<string, AmpPriceE[]>()
+  private subDues = new Map<string, { amount: number; amps: number }>()   // saved monthly dues, key = subscriber|month
   private chargeCache = new Map<SubscriberE, DebtRow[]>()
   private priceCache = new Map<string, number>()
   private memo: Record<string, unknown> = {}
@@ -46,14 +47,18 @@ export class Book {
     this.pays = this.eff.filter(p => !isWaive(p))
     this.waives = this.eff.filter(p => isWaive(p))
     this.price = Object.fromEntries(types.map(t => [t.id, t.ampPrice]))
-    // like the other program: a subscriber counts from his first full month, and free subscribers are not counted
-    this.active = subs.filter(s => !s.isFree && !isOff(s) && this.fixedStart(s) <= month)
     for (const p of [...this.pays, ...this.waives]) {
       const l = this.paysBySub.get(p.subscriberId); if (l) l.push(p); else this.paysBySub.set(p.subscriberId, [p])
       this.paidTotal.set(p.subscriberId, (this.paidTotal.get(p.subscriberId) ?? 0) + p.amount)
     }
-    for (const d of manual) { const l = this.manualBySub.get(d.subscriberId); if (l) l.push(d); else this.manualBySub.set(d.subscriberId, [d]) }
+    for (const d of manual) {
+      const l = this.manualBySub.get(d.subscriberId); if (l) l.push(d); else this.manualBySub.set(d.subscriberId, [d])
+      const m = SUB_DUE_RE.exec(d.note)
+      if (m) { const k = d.subscriberId + '|' + d.date.slice(0, 7), c = this.subDues.get(k); this.subDues.set(k, { amount: (c?.amount ?? 0) + d.amount, amps: (c?.amps ?? 0) + +m[1] }) }
+    }
     for (const p of prices) { const l = this.pricesByType.get(p.typeId); if (l) l.push(p); else this.pricesByType.set(p.typeId, [p]) }
+    // the subscribers of the month: whoever has a due in it (a subscriber stopped later still counts for the months he was billed); free ones never
+    this.active = subs.filter(s => !s.isFree && (this.dueIn(s, month) > 0 || (!autoFrom(s.note) && !isOff(s) && this.fixedStart(s) <= month)))
   }
   private once<V>(k: string, f: () => V): V { if (!(k in this.memo)) this.memo[k] = f(); return this.memo[k] as V }
   /** Price for a month = sum of all pricings added for that month; if none, the type's base price. */
@@ -67,27 +72,31 @@ export class Book {
     const k = monthKeyOf(s.createdAt)
     return new Date(s.createdAt).getDate() === 1 ? k : shiftMonth(k, 1)
   }
-  dueIn(s: SubscriberE, m: string) {
-    if (s.isFree || isOff(s)) return 0
-    if (s.fixedAmount > 0) return m >= this.fixedStart(s) ? s.fixedAmount : 0
-    return m >= this.fixedStart(s) ? s.amps * this.priceAt(s.typeId, m) : 0
+  /** Automatic charges start here: after the last due saved by a backup import, otherwise his first full month. */
+  chargeStart(s: SubscriberE) { const a = autoFrom(s.note), f = this.fixedStart(s); return a && a > f ? a : f }
+  private autoDue(s: SubscriberE, m: string) {
+    if (s.isFree || isOff(s) || m < this.chargeStart(s)) return 0
+    return s.fixedAmount > 0 ? s.fixedAmount : s.amps * this.priceAt(s.typeId, m)
   }
-  paidIn(s: SubscriberE, m: string) { return sum((this.paysBySub.get(s.id) ?? []).filter(p => p.month === m), p => p.amount) }
+  dueIn(s: SubscriberE, m: string) { return this.autoDue(s, m) + (this.subDues.get(s.id + '|' + m)?.amount ?? 0) }
+  /** Amps of his due in a month: as saved when it was issued, not as they are today. */
+  ampsIn(s: SubscriberE, m: string) { const d = this.subDues.get(s.id + '|' + m); return (d?.amps ?? 0) + (this.autoDue(s, m) > 0 ? s.amps : 0) }
+  paidIn(s: SubscriberE, m: string) { return sum((this.paysBySub.get(s.id) ?? []).filter(p => p.month === m && !isDebtPay(p.note)), p => p.amount) }
   charges(s: SubscriberE): DebtRow[] {
     let r = this.chargeCache.get(s)
     if (!r) { r = this.computeCharges(s); this.chargeCache.set(s, r) }
     return r
   }
   private computeCharges(s: SubscriberE): DebtRow[] {
-    const start = this.fixedStart(s), end = currentMonth()
+    const start = this.chargeStart(s), end = currentMonth(), from = autoFrom(s.note)
     const since = ymd(s.createdAt)
     const full = (m: string) => (m.length === 7 ? m + '-01' : m)
     const typePrices = this.pricesByType.get(s.typeId) ?? []
-    const own = typePrices.filter(p => p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start))
+    const own = typePrices.filter(p => p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start) && (!from || p.month.slice(0, 7) >= from))
     const list: Ch[] = []
     if (s.isFree || isOff(s)) { /* no automatic charges */ }
     else if (s.fixedAmount > 0) {
-      let m = this.fixedStart(s), n = 0
+      let m = start, n = 0
       while (m <= end && n < 240) { list.push(new Ch(m + '-01', s.fixedAmount)); m = shiftMonth(m, 1); n++ }
     } else {
       own.forEach(p => list.push(new Ch(full(p.month), s.amps * p.price)))
@@ -110,9 +119,9 @@ export class Book {
   }
   removedFor(s: SubscriberE): DebtRow[] {
     if (s.isFree || isOff(s) || s.fixedAmount > 0) return []
-    const start = monthKeyOf(s.createdAt), end = currentMonth(), since = ymd(s.createdAt)
+    const start = monthKeyOf(s.createdAt), end = currentMonth(), since = ymd(s.createdAt), from = autoFrom(s.note)
     const full = (m: string) => (m.length === 7 ? m + '-01' : m)
-    return this.removed.filter(p => p.typeId === s.typeId && p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start))
+    return this.removed.filter(p => p.typeId === s.typeId && p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start) && (!from || p.month.slice(0, 7) >= from))
       .sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : 0))
       .map(p => ({ month: full(p.month), due: s.amps * p.price, paid: 0, left: 0, note: '' }))
   }
@@ -132,7 +141,9 @@ export class Book {
   get totalPaid() { return this.once('totalPaid', () => sum(this.pays.filter(p => p.month === this.month), p => p.amount)) }
   get totalLeft() { return sum(this.active, s => this.left(s)) }
   get totalCredit() { return sum(this.active, s => Math.max(0, this.paid(s) - this.due(s))) }
-  get paidAmps() { return sum(this.active, s => s.amps) }
+  get paidAmps() { return this.once('paidAmps', () => sum(this.active, s => this.ampsIn(s, this.month))) }
+  /** What the month's cards show, as the other program does: payments made on the month's dues, plus what is still owed. */
+  get cardPaid() { return this.once('cardPaid', () => sum(this.active, s => this.paid(s))) }
   get giftAmps() { return sum(this.active, s => s.giftAmps) }
   get totalAmps() { return this.paidAmps + this.giftAmps }
   get totalExpenses() { return sum(this.res.filter(r => r.month === this.month), r => r.amount) }

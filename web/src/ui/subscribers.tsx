@@ -325,7 +325,7 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
     const sr = +serial || 0, now = Date.now()
     ActLog.add((cur ? 'تعديل مشترك: ' : 'إضافة مشترك: ') + name.trim())
     if (!cur) await put('subscribers', { id: uuid(), serial: sr || await nextSerial(), name: name.trim(), phone: phone.trim(), amps: a, typeId, note: withOff(note, off), createdAt: created, token: '', boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), ...base(now) } as SubscriberE)
-    else await put('subscribers', touch({ ...cur, name: name.trim(), phone: phone.trim(), amps: a, typeId, note: withOff(note, off), serial: sr || cur.serial, boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), createdAt: created }, now))
+    else await put('subscribers', touch({ ...cur, name: name.trim(), phone: phone.trim(), amps: a, typeId, note: withOff(note, off, cur.note), serial: sr || cur.serial, boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), createdAt: created }, now))
     onClose()
   }
   return (

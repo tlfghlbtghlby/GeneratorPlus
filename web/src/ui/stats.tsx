@@ -51,7 +51,7 @@ export function StatsTab({ alerts }: { alerts: string[] }) {
       </div>
     </div>)
   const billable = b.active.filter(s => b.due(s) > 0)
-  const paidCount = billable.filter(s => b.left(s) === 0).length, unpaidCount = billable.length - paidCount
+  const paidCount = billable.filter(s => b.paid(s) > 0).length, unpaidCount = billable.filter(s => b.left(s) > 0).length
   const total = Math.max(billable.length, 1)
   const dark = document.documentElement.dataset.dark === '1'
   const red = dark ? '#E57373' : '#C0392B'
@@ -73,10 +73,10 @@ export function StatsTab({ alerts }: { alerts: string[] }) {
           <BigCard title="عدد الأمبيرات" value={String(b.totalAmps)} onClick={() => setPage(4)} />
         </div>
         <div className="row gap12" style={{ alignItems: 'stretch' }}>
-          {ring('تم التسديد', paidCount / total, 'var(--primary)', paidCount, b.totalPaid)}
+          {ring('تم التسديد', paidCount / total, 'var(--primary)', paidCount, b.cardPaid)}
           {ring('مستحق التسديد', unpaidCount / total, red, unpaidCount, b.totalLeft)}
         </div>
-        <BigCard title="المبلغ الكلي" value={money(b.totalDue)} />
+        <BigCard title="المبلغ الكلي" value={money(b.cardPaid + b.totalLeft)} />
         {(!limited || Me.can('wallet')) && <BigCard title="المحفظة" value={money(b.walletBalance)} onClick={() => setPage(2)} />}
         <BigCard title="مجموع أرصدة المشتركين المتبقية" value={money(b.totalCredit)} onClick={() => setPage(3)} />
         <Btn kind="out round" full onClick={() => setPage(1)}>المستحقات والدفعات وتسجيل دفعة</Btn>

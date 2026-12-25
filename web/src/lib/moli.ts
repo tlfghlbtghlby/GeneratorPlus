@@ -2,8 +2,8 @@ import initSqlJs from 'sql.js'
 import wasmUrl from 'sql.js/dist/sql-wasm-browser.wasm?url'
 import { md5 } from 'js-md5'
 import { db } from './db'
-import { monthKeyOf } from './util'
-import { isOff, withOff } from './types'
+import { monthKeyOf, shiftMonth } from './util'
+import { DEBT_PAY_TAG, withOff } from './types'
 
 /** Same ids as the Android app makes (a name-based UUID), so the same backup restored on two devices never doubles. */
 function uid(s: string | null | undefined): string {
@@ -76,13 +76,21 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string, pct: nu
 
     progress('المشتركون', 20)
     const subs = rows('Subscriber'), subById = new Map<string, any>(), subRows: any[] = []
+    // every due of the backup is saved as it was issued; automatic charges only begin the month after the last one
+    let lastDue = ''
+    for (const d of rows('RateDue')) {
+      if (num(d.isCanceled) || String(d.type) !== 'SUBSCRIPTION') continue
+      const r = rateById.get(d.rateId); const m = r ? String(r.date ?? '').slice(0, 7) : ''
+      if (m > lastDue) lastDue = m
+    }
+    const autoMonth = lastDue ? shiftMonth(lastDue, 1) : ''
     for (const o of subs) {
       const extra: string[] = []
       if (str(o.notes)) extra.push(o.notes)
       if (num(o.amperDiscount) > 0) extra.push(`خصم ${num(o.amperDiscount)} أمبير`)
       const inactive = !num(o.isActive)
       const e = { id: uid(o.id), serial: num(o.index), name: str(o.name) ?? 'مشترك', phone: str(o.phoneNumber) ?? '', amps: num(o.amperCount), typeId: uid(o.subscriptionId),
-        note: withOff(extra.join(' | '), inactive), createdAt: ts(o.createdAt, now), updatedAt: now, deletedAt: null, dirty: true, pushed: false, attempts: 0, token: '',
+        note: withOff((autoMonth && !num(o.isFree) ? `⏩${autoMonth}⏩ ` : '') + extra.join(' | '), inactive), createdAt: ts(o.createdAt, now), updatedAt: now, deletedAt: null, dirty: true, pushed: false, attempts: 0, token: '',
         boardId: str(o.boardId) ? uid(o.boardId) : '', fuseId: str(o.phaseId) ? uid(o.phaseId) : '', fixedAmount: num(o.fixedDueAmount), giftAmps: 0, isFree: !!num(o.isFree), houseNumber: str(o.houseNumber) ?? '' }
       subById.set(o.id, e); subRows.push(e)
     }
@@ -92,33 +100,35 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string, pct: nu
     const invoices = rows('Invoice'), pays: any[] = []
     const dueById = new Map(rows('RateDue').map(d => [d.id, d]))
     // a payment with no month of its own (paying an old debt) belongs to the month of the due it settles
+    // a payment belongs to the month of the due it settles; payments of older debts are tagged so they stay out of a month's cards
     const monthOf = (o: Row, created: number) => {
+      const d = dueById.get(o.rateDueId), r = d ? rateById.get(d.rateId) : null
+      if (d && String(d.type) === 'SUBSCRIPTION' && r) return String(r.date ?? '').slice(0, 7)
+      if (d) return String(d.createdAt ?? '').slice(0, 7) || monthKeyOf(created)
       const rd = String(o.rateDate ?? '').slice(0, 7); if (rd) return rd
-      const d = dueById.get(o.rateDueId); const r = d ? rateById.get(d.rateId) : null
-      return (r ? String(r.date ?? '').slice(0, 7) : '') || String(d?.createdAt ?? '').slice(0, 7) || monthKeyOf(created)
+      return monthKeyOf(created)
     }
+    const isDebtDue = (o: Row) => { const d = dueById.get(o.rateDueId); return !!d && String(d.type) !== 'SUBSCRIPTION' }
     for (const o of invoices) {
       const sub = subById.get(o.subscriberId); if (!sub) continue
       const method = str(o.paymentMethod) ?? 'CASH'
       const created = ts(o.createdAt, now)
       pays.push({ id: uid(o.id), subscriberId: sub.id, amount: num(o.amount), month: monthOf(o, created),
-        note: (`وصل ${str(o.number) ?? ''}` + (method !== 'CASH' ? ` (${method})` : '')).trim(), createdAt: created, createdBy: '', ...base, deletedAt: num(o.isCanceled) ? ts(o.canceledAt, now) : null })
+        note: (`وصل ${str(o.number) ?? ''}` + (method !== 'CASH' ? ` (${method})` : '')).trim() + (isDebtDue(o) ? DEBT_PAY_TAG : ''), createdAt: created, createdBy: '', ...base, deletedAt: num(o.isCanceled) ? ts(o.canceledAt, now) : null })
     }
     await save('payments', pays); out.push(['التسديدات', invoices.length])
 
     progress('المستحقات', 20)
     const debts: any[] = []
     for (const d of rows('RateDue')) {
-      if (num(d.isCanceled)) continue
-      const sub = subById.get(d.subscriberId); if (!sub || sub.fixedAmount > 0 || sub.isFree) continue
-      const rate = rateById.get(d.rateId)
-      const since = new Date(sub.createdAt).toISOString().slice(0, 10)
-      const rateDate = rate ? String(rate.date ?? '').slice(0, 10) : null
-      const derived = !isOff(sub) && rate && rateDate && rateDate >= since ? sub.amps * num(rate.amperCost) : 0
-      const extra = num(d.amount) - derived
-      if (extra > 0) debts.push({ id: uid('due:' + d.id), subscriberId: sub.id, amount: extra, date: rateDate ?? (String(d.createdAt ?? '').slice(0, 10) || since), note: str(d.description) ?? 'مستحق مستورد', deletedAt: null, ...base })
+      if (num(d.isCanceled) || num(d.amount) <= 0) continue
+      const sub = subById.get(d.subscriberId); if (!sub) continue
+      const rate = rateById.get(d.rateId), sd = String(d.type) === 'SUBSCRIPTION'
+      const date = (sd && rate ? String(rate.date ?? '').slice(0, 10) : '') || String(d.createdAt ?? '').slice(0, 10) || new Date(sub.createdAt).toISOString().slice(0, 10)
+      const note = sd ? `اشتراك ${num(d.amperCount) || sub.amps} أمبير` : (str(d.description) ?? (String(d.type) === 'OLD_VERSION' ? 'دين سابق' : 'دين مستورد'))
+      debts.push({ id: uid('due:' + d.id), subscriberId: sub.id, amount: num(d.amount), date, note, deletedAt: null, ...base })
     }
-    await save('manual_debts', debts); if (debts.length) out.push(['ديون إضافية', debts.length])
+    await save('manual_debts', debts); out.push(['المستحقات', debts.length])
 
     progress('المصاريف والمحفظة', 20)
     const exps = rows('Expense')

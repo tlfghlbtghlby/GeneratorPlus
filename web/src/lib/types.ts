@@ -3,8 +3,19 @@ export interface SubTypeE extends Base { name: string; ampPrice: number }
 /** A subscriber the owner stopped: kept in the list (grey, marked) but not billed or counted. Kept as the first character of the note, so every device and the server carry it without a new column. */
 export const OFF_MARK = '⛔'
 export const isOff = (s: { note: string }) => s.note.startsWith(OFF_MARK)
-export const plainNote = (n: string) => (n.startsWith(OFF_MARK) ? n.slice(OFF_MARK.length).trim() : n)
-export const withOff = (n: string, off: boolean) => ((off ? OFF_MARK + ' ' : '') + plainNote(n).trim()).trim()
+/** Subscribers brought in from a backup carry their dues as saved records; automatic monthly charges start from the month written here ("⏩2027-01⏩"). */
+const AUTO_RE = /^(?:⛔\s*)?⏩(\d{4}-\d{2})⏩\s*/
+export const autoFrom = (n: string): string | null => AUTO_RE.exec(n)?.[1] ?? null
+export const plainNote = (n: string) => { let t = n.startsWith(OFF_MARK) ? n.slice(OFF_MARK.length).trim() : n; t = t.replace(/^⏩\d{4}-\d{2}⏩\s*/, ''); return t }
+/** `keepFrom` is the subscriber's previous note, so editing him does not lose the billing start. */
+export const withOff = (n: string, off: boolean, keepFrom = '') => {
+  const a = autoFrom(keepFrom || n)
+  return ((off ? OFF_MARK + ' ' : '') + (a ? `⏩${a}⏩ ` : '') + plainNote(n).trim()).trim()
+}
+/** A saved monthly due of a subscriber ("اشتراك 8 أمبير"); payments of older debts are tagged so they do not count in a month's cards. */
+export const SUB_DUE_RE = /^اشتراك (\d+) أمبير/
+export const DEBT_PAY_TAG = ' (دين)'
+export const isDebtPay = (note: string) => note.endsWith(DEBT_PAY_TAG)
 
 export interface SubscriberE extends Base {
   serial: number; name: string; phone: string; amps: number; typeId: string; note: string; createdAt: number
