@@ -255,9 +255,9 @@ class Api(private val appCtx: Context) {
     }
 
     /** Creates many rows in one request. Returns the ids that were really created (rows already there are left alone and not returned). */
-    suspend fun insertRows(table: String, rows: JSONArray): Set<String> {
+    suspend fun insertRows(table: String, rows: JSONArray, merge: Boolean = true): Set<String> {
         // a row already in the cloud (same id, e.g. a backup imported again) is updated, so it counts as done at once
-        val r = call("POST", rest(table), rows.toString(), prefer = "resolution=merge-duplicates,return=representation")
+        val r = call("POST", rest(table), rows.toString(), prefer = (if (merge) "resolution=merge-duplicates" else "resolution=ignore-duplicates") + ",return=representation")
         val a = JSONArray(r.ifBlank { "[]" })
         return (0 until a.length()).map { a.getJSONObject(it).getString("id") }.toSet()
     }

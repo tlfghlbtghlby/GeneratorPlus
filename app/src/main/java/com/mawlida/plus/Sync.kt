@@ -219,9 +219,10 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             val arr = JSONArray()
             chunk.forEach { p -> arr.put(JSONObject().put("id", p.id).put("owner_id", owner).put("subscriber_id", p.subscriberId).put("amount", p.amount)
                 .put("month", p.month + "-01").put("note", p.note).put("paid_at", iso(p.createdAt)).put("deleted_at", isoOrNull(p.deletedAt))) }
-            val ok = api.insertRows("payments", arr)
-            chunk.filter { it.id in ok }.forEach { dao.payPushed(it.id); dao.payClean(it.id, it.updatedAt) }
-            upTick(ok.size)
+            // a payment can never be edited in the cloud (the server refuses), so one that is already there is simply done
+            api.insertRows("payments", arr, merge = false)
+            chunk.forEach { dao.payPushed(it.id); dao.payClean(it.id, it.updatedAt) }
+            upTick(chunk.size)
         } catch (e: ApiException) { if (offline(e)) throw e }
 
         for (chunk in dao.dirtyDebts(MAX_TRIES).filter { !it.pushed }.chunked(200)) try {
