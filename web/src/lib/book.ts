@@ -11,6 +11,14 @@ export class Book {
   waives: PaymentE[]
   private price: Record<string, number>
   active: SubscriberE[]
+  // lookup tables built once, so long lists (hundreds of subscribers, thousands of payments) stay smooth
+  private paysBySub = new Map<string, PaymentE[]>()
+  private paidTotal = new Map<string, number>()
+  private manualBySub = new Map<string, DebtE[]>()
+  private pricesByType = new Map<string, AmpPriceE[]>()
+  private chargeCache = new Map<SubscriberE, DebtRow[]>()
+  private priceCache = new Map<string, number>()
+  private memo: Record<string, unknown> = {}
   constructor(
     public types: SubTypeE[], public subs: SubscriberE[], allPays: PaymentE[], public month: string,
     public res: ResourceE[] = [], public wallet: WalletE[] = [], public prices: AmpPriceE[] = [], public manual: DebtE[] = [],
@@ -39,11 +47,20 @@ export class Book {
     this.waives = this.eff.filter(p => isWaive(p))
     this.price = Object.fromEntries(types.map(t => [t.id, t.ampPrice]))
     this.active = subs.filter(s => monthKeyOf(s.createdAt) <= month)
+    for (const p of [...this.pays, ...this.waives]) {
+      const l = this.paysBySub.get(p.subscriberId); if (l) l.push(p); else this.paysBySub.set(p.subscriberId, [p])
+      this.paidTotal.set(p.subscriberId, (this.paidTotal.get(p.subscriberId) ?? 0) + p.amount)
+    }
+    for (const d of manual) { const l = this.manualBySub.get(d.subscriberId); if (l) l.push(d); else this.manualBySub.set(d.subscriberId, [d]) }
+    for (const p of prices) { const l = this.pricesByType.get(p.typeId); if (l) l.push(p); else this.pricesByType.set(p.typeId, [p]) }
   }
+  private once<V>(k: string, f: () => V): V { if (!(k in this.memo)) this.memo[k] = f(); return this.memo[k] as V }
   /** Price for a month = sum of all pricings added for that month; if none, the type's base price. */
   priceAt(typeId: string, m: string): number {
-    const l = this.prices.filter(p => p.typeId === typeId && p.month.startsWith(m))
-    return l.length ? sum(l, p => p.price) : (this.price[typeId] ?? 0)
+    const key = typeId + '|' + m, c = this.priceCache.get(key); if (c !== undefined) return c
+    const l = (this.pricesByType.get(typeId) ?? []).filter(p => p.month.startsWith(m))
+    const v = l.length ? sum(l, p => p.price) : (this.price[typeId] ?? 0)
+    this.priceCache.set(key, v); return v
   }
   fixedStart(s: SubscriberE) {
     const k = monthKeyOf(s.createdAt)
@@ -54,12 +71,18 @@ export class Book {
     if (s.fixedAmount > 0) return m >= this.fixedStart(s) ? s.fixedAmount : 0
     return s.amps * this.priceAt(s.typeId, m)
   }
-  paidIn(s: SubscriberE, m: string) { return sum([...this.pays, ...this.waives].filter(p => p.subscriberId === s.id && p.month === m), p => p.amount) }
+  paidIn(s: SubscriberE, m: string) { return sum((this.paysBySub.get(s.id) ?? []).filter(p => p.month === m), p => p.amount) }
   charges(s: SubscriberE): DebtRow[] {
+    let r = this.chargeCache.get(s)
+    if (!r) { r = this.computeCharges(s); this.chargeCache.set(s, r) }
+    return r
+  }
+  private computeCharges(s: SubscriberE): DebtRow[] {
     const start = monthKeyOf(s.createdAt), end = currentMonth()
     const since = ymd(s.createdAt)
     const full = (m: string) => (m.length === 7 ? m + '-01' : m)
-    const own = this.prices.filter(p => p.typeId === s.typeId && p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start))
+    const typePrices = this.pricesByType.get(s.typeId) ?? []
+    const own = typePrices.filter(p => p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start))
     const list: Ch[] = []
     if (s.isFree) { /* no automatic charges */ }
     else if (s.fixedAmount > 0) {
@@ -70,14 +93,15 @@ export class Book {
       const base = this.price[s.typeId] ?? 0
       if (base > 0) {
         let m = start, n = 0
+        const pricedMonths = new Set(typePrices.map(p => p.month.slice(0, 7)))
         while (m <= end && n < 120) {
-          if (!this.prices.some(p => p.typeId === s.typeId && p.month.startsWith(m))) list.push(new Ch(m + '-01', s.amps * base))
+          if (!pricedMonths.has(m)) list.push(new Ch(m + '-01', s.amps * base))
           m = shiftMonth(m, 1); n++
         }
       }
     }
-    this.manual.filter(d => d.subscriberId === s.id).forEach(d => list.push(new Ch(d.date, d.amount, d.id, d.note)))
-    let rest = sum([...this.pays, ...this.waives].filter(p => p.subscriberId === s.id), p => p.amount)
+    ;(this.manualBySub.get(s.id) ?? []).forEach(d => list.push(new Ch(d.date, d.amount, d.id, d.note)))
+    let rest = this.paidTotal.get(s.id) ?? 0
     return list.map((c, i) => ({ c, i })).sort((a, b) => (a.c.date < b.c.date ? -1 : a.c.date > b.c.date ? 1 : a.i - b.i)).map(({ c }) => {
       const p = Math.min(rest, c.amount); rest -= p
       return { month: c.date, due: c.amount, paid: p, left: c.amount - p, manualId: c.manualId, note: c.note }
@@ -97,14 +121,14 @@ export class Book {
   debts(s: SubscriberE) { return this.charges(s).filter(c => c.left > 0) }
   debtTotal(s: SubscriberE) { return sum(this.debts(s), d => d.left) }
   balanceOf(s: SubscriberE) {
-    return Math.max(0, sum([...this.pays, ...this.waives].filter(p => p.subscriberId === s.id), p => p.amount) - sum(this.charges(s), c => c.due))
+    return Math.max(0, (this.paidTotal.get(s.id) ?? 0) - sum(this.charges(s), c => c.due))
   }
   typeName(s: SubscriberE) { return this.types.find(t => t.id === s.typeId)?.name ?? '—' }
   due(s: SubscriberE) { return this.dueIn(s, this.month) }
   paid(s: SubscriberE) { return this.paidIn(s, this.month) }
   left(s: SubscriberE) { return Math.max(0, this.due(s) - this.paid(s)) }
   get totalDue() { return sum(this.active, s => this.due(s)) }
-  get totalPaid() { return sum(this.pays.filter(p => p.month === this.month), p => p.amount) }
+  get totalPaid() { return this.once('totalPaid', () => sum(this.pays.filter(p => p.month === this.month), p => p.amount)) }
   get totalLeft() { return sum(this.active, s => this.left(s)) }
   get totalCredit() { return sum(this.active, s => Math.max(0, this.paid(s) - this.due(s))) }
   get paidAmps() { return sum(this.active, s => s.amps) }
@@ -133,5 +157,5 @@ export class Book {
     })
     return out.sort((a, b) => b.time - a.time)
   }
-  get walletBalance() { return sum(this.walletRows(''), r => r.signed) }
+  get walletBalance() { return this.once('walletBalance', () => sum(this.walletRows(''), r => r.signed)) }
 }

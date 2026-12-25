@@ -64,8 +64,15 @@ export function useData(d: AppDb | null): Data | null {
   const [v, setV] = useState<Data | null>(null)
   useEffect(() => {
     if (!d) return
-    const sub = liveQuery(() => loadAll(d)).subscribe({ next: setV, error: () => {} })
-    return () => sub.unsubscribe()
+    // The first result shows at once; later bursts of changes are merged into one refresh so the screen stays smooth.
+    let timer: any = null, latest: Data | null = null, first = true
+    const sub = liveQuery(() => loadAll(d)).subscribe({
+      next: v => {
+        if (first) { first = false; setV(v); return }
+        latest = v
+        if (!timer) timer = setTimeout(() => { timer = null; if (latest) setV(latest) }, 150)
+      }, error: () => {} })
+    return () => { sub.unsubscribe(); if (timer) clearTimeout(timer) }
   }, [d])
   return v
 }

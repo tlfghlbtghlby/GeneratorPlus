@@ -6,6 +6,7 @@ import { AmpPriceE, BoardE, DebtE, FuseE, OpsE, PaymentE, ResourceE, SubscriberE
 export interface SyncState { running: boolean; lastOk: number; error: string }
 const MAX_TRIES = 5, OVERLAP_MS = 120_000, PAGE = 500
 
+type T_ = { id: string; updatedAt: number }
 const iso = (ms: number) => new Date(ms).toISOString()
 const fullDate = (m: string) => (m.length === 7 ? m + '-01' : m)
 const isoOrNull = (ms: number | null) => (ms == null ? null : iso(ms))
@@ -63,15 +64,39 @@ export class SyncEngine {
   }
 
   private dirtyOf<T>(t: TName): Promise<T[]> { return db().tbl(t).toArray().then(l => l.filter((r: any) => r.dirty && r.attempts < MAX_TRIES)) }
+  private subFields(s: SubscriberE) {
+    return { name: s.name, phone: s.phone, amps: s.amps, serial: s.serial, notes: s.note,
+      sub_type_id: s.typeId || null, board_id: s.boardId || null, fuse_id: s.fuseId || null,
+      fixed_amount: s.fixedAmount, gift_amps: s.giftAmps, is_free: s.isFree, house_number: s.houseNumber, deleted_at: isoOrNull(s.deletedAt) }
+  }
+  /** Marks are written in groups (one database change per group) so the screens do not refresh after every single row. */
+  private async mark(t: TName, ok: T_[], failed: string[]) {
+    if (!ok.length && !failed.length) return
+    const D = db()
+    await D.transaction('rw', D.tbl(t), async () => {
+      for (const r of ok) await D.tbl(t).where('id').equals(r.id).modify((x: any) => { x.pushed = true; x.attempts = 0; if (x.updatedAt === r.updatedAt) x.dirty = false })
+      for (const id of failed) await D.tbl(t).where('id').equals(id).modify((x: any) => { x.attempts = (x.attempts ?? 0) + 1 })
+    })
+  }
   private async step<T extends { id: string; updatedAt: number }>(t: TName, rows: T[], f: (r: T) => Promise<void>) {
-    for (const r of rows) {
-      try {
-        await f(r)
-        await db().tbl(t).where('id').equals(r.id).modify((x: any) => { x.pushed = true; x.attempts = 0; if (x.updatedAt === r.updatedAt) x.dirty = false })
-      } catch (e) {
-        if (isOffline(e)) throw e
-        await db().tbl(t).where('id').equals(r.id).modify((x: any) => { x.attempts = (x.attempts ?? 0) + 1 })
+    let ok: T_[] = [], failed: string[] = []
+    try {
+      for (const r of rows) {
+        try { await f(r); ok.push(r) }
+        catch (e) { if (isOffline(e)) throw e; failed.push(r.id) }
+        if (ok.length + failed.length >= 50) { await this.mark(t, ok, failed); ok = []; failed = [] }
       }
+    } finally { await this.mark(t, ok, failed) }
+  }
+  /** New rows go up in batches of 200 (a restored backup has thousands); rows the batch did not take fall through to the per-row path. */
+  private async bulkNew<T extends { id: string; updatedAt: number; pushed?: boolean }>(t: TName, table: string, rows: T[], build: (r: T) => object) {
+    const fresh = rows.filter(r => !r.pushed)
+    for (let i = 0; i < fresh.length; i += 200) {
+      const chunk = fresh.slice(i, i + 200)
+      try {
+        const ok = await api.insertRows(table, chunk.map(build))
+        await this.mark(t, chunk.filter(r => ok.has(r.id)), [])
+      } catch (e) { if (isOffline(e)) throw e }
     }
   }
 
@@ -89,6 +114,8 @@ export class SyncEngine {
       if (!f.pushed) await this.insertEd('fuses', f.updatedAt, { id: f.id, owner_id: owner, board_id: f.boardId, name: f.name })
       await this.patchNew('fuses', f.id, f.updatedAt, { name: f.name, board_id: f.boardId, deleted_at: isoOrNull(f.deletedAt) })
     })
+    await this.bulkNew('subscribers', 'subscribers', await this.dirtyOf<SubscriberE>('subscribers'), s => ({ ...this.subFields(s), id: s.id, owner_id: owner, edited_at: iso(this.editMs(s.updatedAt)) }))
+    await this.bulkNew('payments', 'payments', await this.dirtyOf<PaymentE>('payments'), p => ({ id: p.id, owner_id: owner, subscriber_id: p.subscriberId, amount: p.amount, month: p.month + '-01', note: p.note, paid_at: iso(p.createdAt), deleted_at: isoOrNull(p.deletedAt) }))
     await this.step('subscribers', await this.dirtyOf<SubscriberE>('subscribers'), async s => {
       const mutable = { name: s.name, phone: s.phone, amps: s.amps, serial: s.serial, notes: s.note,
         sub_type_id: s.typeId || null, board_id: s.boardId || null, fuse_id: s.fuseId || null,
@@ -133,7 +160,12 @@ export class SyncEngine {
     let offset = 0, newest = cur
     for (;;) {
       const page = await api.pull(table, since, offset, PAGE)
-      for (const o of page) { await apply(o); const ts: string = o.updated_at; if (newest == null || ts > newest) newest = ts }
+      // one database change per page: the screens refresh once per page instead of once per row
+      const D = db()
+      await D.transaction('rw', D.tables, async () => {
+        for (const o of page) { await apply(o); const ts: string = o.updated_at; if (newest == null || ts > newest) newest = ts }
+      })
+      if (newest != null) this.setp(key, newest)   // progress is kept, so an interrupted first download continues where it stopped
       if (page.length < PAGE) break
       offset += PAGE
     }

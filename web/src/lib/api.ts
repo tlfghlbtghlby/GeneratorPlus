@@ -128,6 +128,11 @@ export class Api {
     return JSON.parse(await this.call('GET', rest(`${table}?select=*${f}&order=updated_at.asc,id.asc&limit=${limit}&offset=${offset}`)))
   }
   async insertRow(table: string, row: object) { await this.call('POST', rest(table), JSON.stringify(row), true, 'resolution=ignore-duplicates,return=minimal') }
+  /** Creates many rows in one request; returns the ids really created (rows already there are left alone). */
+  async insertRows(table: string, rows: object[]): Promise<Set<string>> {
+    const r = await this.call('POST', rest(table), JSON.stringify(rows), true, 'resolution=ignore-duplicates,return=representation')
+    return new Set((JSON.parse(r.trim() || '[]') as any[]).map(x => x.id as string))
+  }
   async patchRow(table: string, id: string, fields: object) { await this.call('PATCH', rest(`${table}?id=eq.${id}`), JSON.stringify(fields), true, 'return=minimal') }
   async patchRowIfNewer(table: string, id: string, fields: object, editedIso: string): Promise<boolean> {
     const r = await this.call('PATCH', rest(`${table}?id=eq.${id}&or=(edited_at.is.null,edited_at.lte.${editedIso})`), JSON.stringify(fields), true, 'return=representation')

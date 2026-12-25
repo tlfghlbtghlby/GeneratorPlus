@@ -105,7 +105,7 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
         const now = Date.now()
         for (const n of ['عادي', 'ذهبي', 'تجاري']) await put('sub_types', { id: uuid(), name: n, ampPrice: 0, updatedAt: now, deletedAt: null, dirty: true, pushed: false, attempts: 0 } as SubTypeE)
       }
-      const loop = () => { timer = setTimeout(() => { if (lp.autoSync()) sync.run(); loop() }, 300_000) }; loop()
+      const loop = () => { timer = setTimeout(() => { if (lp.autoSync()) sync.run(); loop() }, sync.state.error || sync.state.lastOk === 0 ? 15_000 : 300_000) }; loop()
     })()
     const online = () => { if (lp.autoSync()) sync.run() }
     window.addEventListener('online', online)
