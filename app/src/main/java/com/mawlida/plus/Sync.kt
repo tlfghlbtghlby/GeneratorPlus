@@ -1,7 +1,9 @@
 package com.mawlida.plus
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,7 +21,7 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
-class SyncState(val running: Boolean = false, val lastOk: Long = 0, val error: String = "")
+class SyncState(val running: Boolean = false, val lastOk: Long = 0, val error: String = "", val phase: String = "", val pct: Int = 0, val detail: String = "")
 
 /**
  * Local-first sync: every local change is saved on the phone first, marked "dirty", then sent in the
@@ -79,12 +81,20 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
 
     private fun isoOrNull(ms: Long?): Any = if (ms == null) JSONObject.NULL else iso(ms)
 
+    private var upTotal = 0; private var upDone = 0; private var downTables = 0; private var downRows = 0
+    private fun prog(phase: String, pct: Double, detail: String) { state.value = SyncState(true, state.value.lastOk, "", phase, pct.toInt().coerceIn(0, 100), detail) }
+    private fun upTick(n: Int) { upDone += n; if (upTotal > 0) prog("up", 100.0 * upDone / upTotal, "جاري رفع البيانات ($upDone من $upTotal)") }
+
     suspend fun run(force: Boolean = false) {
         if (api.userId == null || !mutex.tryLock()) return
         try {
             state.value = SyncState(true, state.value.lastOk, "")
             if (force) { dao.resetTypeAttempts(); dao.resetSubAttempts(); dao.resetPayAttempts(); dao.resetResAttempts(); dao.resetWalAttempts(); dao.resetOpsAttempts(); dao.resetAmpAttempts(); dao.resetDebtAttempts(); dao.resetBoardAttempts(); dao.resetFuseAttempts() }
+            downTables = 0; downRows = 0; upDone = 0
+            prog("down", 0.0, "جاري استلام البيانات")
             pull()
+            upTotal = dao.dirtySubs(MAX_TRIES).size + dao.dirtyPays(MAX_TRIES).size
+            if (upTotal > 0) prog("up", 0.0, "جاري رفع البيانات")
             push()
             pushMore()
             try { pullPurged() } catch (e: ApiException) { if (offline(e)) throw e }
@@ -138,6 +148,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             chunk.forEach { s -> arr.put(JSONObject(subFields(s).toString()).put("id", s.id).put("owner_id", owner).put("created_at", iso(s.createdAt)).put("edited_at", iso(editMs(s.updatedAt)))) }
             val ok = api.insertRows("subscribers", arr)
             chunk.filter { it.id in ok }.forEach { dao.subPushed(it.id); dao.subClean(it.id, it.updatedAt) }
+            upTick(ok.size)
         } catch (e: ApiException) { if (offline(e)) throw e }
         for (chunk in dao.dirtyPays(MAX_TRIES).filter { !it.pushed }.chunked(200)) try {
             val arr = JSONArray()
@@ -145,6 +156,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
                 .put("month", p.month + "-01").put("note", p.note).put("paid_at", iso(p.createdAt)).put("deleted_at", isoOrNull(p.deletedAt))) }
             val ok = api.insertRows("payments", arr)
             chunk.filter { it.id in ok }.forEach { dao.payPushed(it.id); dao.payClean(it.id, it.updatedAt) }
+            upTick(ok.size)
         } catch (e: ApiException) { if (offline(e)) throw e }
 
         for (s in dao.dirtySubs(MAX_TRIES)) try {
@@ -232,10 +244,13 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
                 }
             }
             if (db != null) db.withTransaction { doPage() } else doPage()
+            downRows += page.length()
+            prog("down", 100.0 * (downTables + minOf(0.9, page.length().toDouble() / PAGE)) / 10, "جاري استلام البيانات ($downRows سجل)")
             if (page.length() < PAGE) break
             offset += PAGE
         }
         if (newest != null) prefs.edit().putString(key, newest).apply()
+        downTables++
     }
 
     private fun del(o: JSONObject): Long? = if (o.isNull("deleted_at")) null else api.parseServerTime(o.getString("deleted_at"))
@@ -334,6 +349,28 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     }
 }
 
+/** Shows whether the phone is uploading or receiving, with a bar and a line of words under it. */
+@Composable
+fun SyncBarContent(st: SyncState, compact: Boolean = false) {
+    val up = st.phase == "up"
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(if (up) "⬆️ رفع" else "⬇️ استلام", fontWeight = FontWeight.Bold, fontSize = if (compact) 12.sp else 14.sp)
+            Text("${st.pct}%", fontWeight = FontWeight.Bold, fontSize = if (compact) 12.sp else 14.sp)
+        }
+        LinearProgressIndicator(progress = { st.pct / 100f }, Modifier.fillMaxWidth().height(if (compact) 5.dp else 8.dp).clip(RoundedCornerShape(4.dp)),
+            color = if (up) androidx.compose.ui.graphics.Color(0xFF2E9E5B) else MaterialTheme.colorScheme.primary)
+        Text(st.detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A thin strip above the bottom bar while the phone syncs. */
+@Composable
+fun SyncStrip(sync: SyncEngine) {
+    val st by sync.state.collectAsState()
+    if (st.running && st.phase.isNotEmpty()) Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 14.dp, vertical = 6.dp)) { SyncBarContent(st, compact = true) }
+}
+
 @Composable
 fun SyncCard(sync: SyncEngine) {
     val st by sync.state.collectAsState()
@@ -345,6 +382,7 @@ fun SyncCard(sync: SyncEngine) {
                 val m = ((System.currentTimeMillis() - st.lastOk) / 60000).toInt()
                 if (m < 1) "الآن" else if (m < 60) "منذ $m دقيقة" else "منذ ${m / 60} ساعة"
             }
+            if (st.running && st.phase.isNotEmpty()) SyncBarContent(st)
             Text("آخر مزامنة: $last", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (st.error.isNotEmpty()) Text(st.error, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
             Text("بياناتك تُحفظ على الهاتف أولاً وتُرسل تلقائياً عند توفر الإنترنت.", fontSize = 12.sp,

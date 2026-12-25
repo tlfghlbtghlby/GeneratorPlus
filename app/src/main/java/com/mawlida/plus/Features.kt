@@ -332,12 +332,15 @@ fun OwnerShell(
     val curTab = shown.getOrNull(tab)?.first ?: 0
     Scaffold(
         bottomBar = {
+          Column {
+            SyncStrip(sync)
             NavigationBar {
                 items.forEachIndexed { i, (icon, label) ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i },
                         icon = { Text(icon, fontSize = 20.sp) }, label = { Text(label, fontSize = 11.sp) })
                 }
             }
+          }
         }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
