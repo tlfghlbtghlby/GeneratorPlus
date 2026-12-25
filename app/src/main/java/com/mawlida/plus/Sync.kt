@@ -85,6 +85,19 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     private fun prog(phase: String, pct: Double, detail: String) { state.value = SyncState(true, state.value.lastOk, "", phase, pct.toInt().coerceIn(0, 100), detail) }
     private fun upTick(n: Int) { upDone += n; if (upTotal > 0) prog("up", 100.0 * upDone / upTotal, "جاري رفع البيانات ($upDone من $upTotal)") }
 
+    /** After a full reset: delete everything on the server in a few requests instead of uploading thousands of rows one by one. */
+    suspend fun wipeOnServer(now: Long): Boolean {
+        if (api.userId == null || db == null) return false
+        return try {
+            val e = iso(editMs(now))
+            val all = listOf("payments", "manual_debts", "subscribers", "fuses", "boards", "resources", "ops_entries", "wallet_entries", "amp_prices", "sub_types")
+            for (t in all) api.softDeleteAll(t, e)
+            val w = db.openHelper.writableDatabase
+            for (t in all) w.execSQL("UPDATE $t SET dirty=0 WHERE deletedAt=?", arrayOf<Any>(now))
+            true
+        } catch (e: Exception) { false }
+    }
+
     @Volatile private var cancelled = false
     @Volatile private var paused = false
     private class Stopped : Exception()

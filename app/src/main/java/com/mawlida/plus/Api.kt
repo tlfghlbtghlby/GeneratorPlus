@@ -261,6 +261,12 @@ class Api(private val appCtx: Context) {
         return (0 until a.length()).map { a.getJSONObject(it).getString("id") }.toSet()
     }
 
+    /** Marks every live row of the signed-in owner in one table as deleted, in a single request. */
+    suspend fun softDeleteAll(table: String, deletedIso: String) {
+        val f = JSONObject().put("deleted_at", deletedIso).put("edited_at", deletedIso)
+        call("PATCH", rest("$table?owner_id=eq.$userId&deleted_at=is.null"), f.toString(), prefer = "return=minimal")
+    }
+
     suspend fun patchRow(table: String, id: String, fields: JSONObject) {
         call("PATCH", rest("$table?id=eq.$id"), fields.toString(), prefer = "return=minimal")
     }

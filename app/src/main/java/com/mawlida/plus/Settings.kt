@@ -224,10 +224,12 @@ fun SettingsTab(
                         scope.launch {
                             val now = System.currentTimeMillis()
                             if (wipe) {
+                                sync.stop(); kotlinx.coroutines.delay(600)
                                 dao.dropUnpushedPays(); dao.dropUnpushedDebts(); dao.dropUnpushedSubs(); dao.dropUnpushedFuses(); dao.dropUnpushedBoards()
                                 dao.dropUnpushedRes(); dao.dropUnpushedOps(); dao.dropUnpushedWallet(); dao.dropUnpushedAmps(); dao.dropUnpushedTypes()
                                 dao.wipePays(now); dao.wipeDebts(now); dao.wipeSubs(now); dao.wipeFuses(now); dao.wipeBoards(now)
                                 dao.wipeRes(now); dao.wipeOps(now); dao.wipeWallet(now); dao.wipeAmps(now); dao.wipeTypes(now)
+                                sync.wipeOnServer(now)
                                 ActLog.add(ctx, "حذف جميع بيانات التطبيق")
                             } else {
                                 var n = 0
@@ -239,7 +241,7 @@ fun SettingsTab(
                                 }
                                 ActLog.add(ctx, "تصفير رصيد $n مشترك")
                             }
-                            sync.run()
+                            sync.run(force = true)
                             busy = false; dlg = ""
                         }
                     }, enabled = ok) { Text(if (wipe) "حذف الكل" else "تصفير", color = if (ok) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline) }
