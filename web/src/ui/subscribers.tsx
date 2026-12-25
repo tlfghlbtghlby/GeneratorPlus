@@ -164,7 +164,6 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
   if (!s) return null
   if (editing) return <SubscriberForm cur={s} onClose={() => setEditing(false)} onDeleted={onBack} />
   const all = b.charges(s), debts = all.filter(c => c.left > 0)
-  const settled = all.filter(c => c.left <= 0).sort((x, y) => (x.month < y.month ? 1 : -1))
   const myPays = [...b.pays, ...b.waives].filter(p => p.subscriberId === s.id).sort((x, y) => y.createdAt - x.createdAt)
   const type = b.types.find(t => t.id === s.typeId)
   const d0 = new Date(s.createdAt), date = `${String(d0.getDate()).padStart(2, '0')}/${String(d0.getMonth() + 1).padStart(2, '0')}/${d0.getFullYear()}`
@@ -217,12 +216,6 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
           <ActionCard key={'d' + d.month + d.due + (d.manualId ?? '')} icon={d.manualId ? '✍' : '📅'} title={showDate(d.month)}
             sub={`المتبقي ${money(d.left)}${d.paid > 0 ? ` • مسدد ${money(d.paid)}` : ''}${d.note ? ` • ${d.note}` : ''}`} button="تسديد" danger
             onClick={() => { if (d.manualId && !readOnly) setDebtOpt(d); else if (Me.can('pay')) setPayFor(d) }} />))}
-        {settled.length > 0 && <>
-          <b style={{ fontSize: '1.125rem', marginTop: 4 }}>مستحقات مسددة ({settled.length})</b>
-          {settled.map(d => <ActionCard key={'s' + d.month + d.due + (d.manualId ?? '')} icon={d.manualId ? '✍' : '📅'} title={showDate(d.month)}
-            sub={`المبلغ ${money(d.due)} • مسدد بالكامل${d.note ? ` • ${d.note}` : ''}`} button={d.manualId && !readOnly ? 'تفاصيل' : 'مسدد ✓'}
-            onClick={() => { if (!readOnly && d.manualId) setDebtOpt(d) }} />)}
-        </>}
         {gone.length > 0 && <>
           <Btn kind="out" full onClick={() => setShowGone(!showGone)}>{(showGone ? 'إخفاء' : 'عرض') + ` التسعيرات المحذوفة (${gone.length})`}</Btn>
           {showGone && gone.map(d => <ActionCard key={'g' + d.month + d.due} icon="🗑" title={showDate(d.month)} sub={`المبلغ ${money(d.due)}`} button="محذوفة" struck note="تم حذفها من قبل المالك" onClick={() => {}} />)}
