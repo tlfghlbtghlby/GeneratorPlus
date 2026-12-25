@@ -217,10 +217,11 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             check()
             check()
             val arr = JSONArray()
-            chunk.forEach { p -> arr.put(JSONObject().put("id", p.id).put("owner_id", owner).put("subscriber_id", p.subscriberId).put("amount", p.amount)
+            // the cloud refuses a payment of zero (it would fail the whole batch); such a row changes no total, so it stays on this phone only
+            chunk.filter { it.amount > 0 }.forEach { p -> arr.put(JSONObject().put("id", p.id).put("owner_id", owner).put("subscriber_id", p.subscriberId).put("amount", p.amount)
                 .put("month", p.month + "-01").put("note", p.note).put("paid_at", iso(p.createdAt)).put("deleted_at", isoOrNull(p.deletedAt))) }
             // a payment can never be edited in the cloud (the server refuses), so one that is already there is simply done
-            api.insertRows("payments", arr, merge = false)
+            if (arr.length() > 0) api.insertRows("payments", arr, merge = false)
             chunk.forEach { dao.payPushed(it.id); dao.payClean(it.id, it.updatedAt) }
             upTick(chunk.size)
         } catch (e: ApiException) { if (offline(e)) throw e }
@@ -255,6 +256,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
 
         for (p in dao.dirtyPays(MAX_TRIES)) try {
             check()
+            if (p.amount <= 0) { dao.payPushed(p.id); dao.payClean(p.id, p.updatedAt); upTick(1); continue }
             if (!p.pushed) api.insertRow("payments", JSONObject().put("id", p.id).put("owner_id", owner)
                 .put("subscriber_id", p.subscriberId).put("amount", p.amount).put("month", p.month + "-01")
                 .put("note", p.note).put("paid_at", iso(p.createdAt)))
