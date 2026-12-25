@@ -1,4 +1,4 @@
-import { AmpPriceE, BoardE, DebtE, DebtRow, FuseE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE, WRow, SUB_DUE_RE, autoFrom, isCredit, isDebtPay, isOff, isWaive } from './types'
+import { AmpPriceE, BoardE, DebtE, DebtRow, FuseE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE, WRow, SUB_DUE_RE, autoFrom, creditSigned, isCredit, isDebtPay, isOff, isWaive } from './types'
 import { currentMonth, monthKeyOf, shiftMonth, ymd } from './util'
 
 class Ch { constructor(public date: string, public amount: number, public manualId: string | null = null, public note = '') {} }
@@ -24,7 +24,7 @@ export class Book {
   constructor(
     public types: SubTypeE[], public subs: SubscriberE[], allPays: PaymentE[], public month: string,
     public res: ResourceE[] = [], public wallet: WalletE[] = [], public prices: AmpPriceE[] = [], public manual: DebtE[] = [],
-    public boards: BoardE[] = [], public fuses: FuseE[] = [], public removed: AmpPriceE[] = [],
+    public boards: BoardE[] = [], public fuses: FuseE[] = [], public removed: AmpPriceE[] = [], public creditNet = false,
   ) {
     const isAgg = (p: PaymentE) => p.note.startsWith('⊕') || p.note.startsWith('⊘ ⊕')
     const aggs = allPays.filter(isAgg)
@@ -47,7 +47,7 @@ export class Book {
     }
     this.pays = this.eff.filter(p => !isWaive(p) && !isCredit(p))
     this.waives = this.eff.filter(p => isWaive(p) && !isCredit(p))
-    for (const p of this.eff) if (isCredit(p)) this.storedCredit.set(p.subscriberId, (this.storedCredit.get(p.subscriberId) ?? 0) + p.amount)
+    for (const p of this.eff) if (isCredit(p)) this.storedCredit.set(p.subscriberId, (this.storedCredit.get(p.subscriberId) ?? 0) + creditSigned(p))
     this.price = Object.fromEntries(types.map(t => [t.id, t.ampPrice]))
     for (const p of [...this.pays, ...this.waives]) {
       const l = this.paysBySub.get(p.subscriberId); if (l) l.push(p); else this.paysBySub.set(p.subscriberId, [p])
@@ -113,7 +113,9 @@ export class Book {
       }
     }
     ;(this.manualBySub.get(s.id) ?? []).forEach(d => list.push(new Ch(d.date, d.amount, d.id, d.note)))
-    let rest = this.paidTotal.get(s.id) ?? 0
+    const led = this.storedCredit.get(s.id) ?? 0
+    // credit ledger: taken off the debt only when the option is on; money paid out of a derived balance always counts
+    let rest = (this.paidTotal.get(s.id) ?? 0) + (this.creditNet ? led : from ? 0 : Math.min(0, led))
     return list.map((c, i) => ({ c, i })).sort((a, b) => (a.c.date < b.c.date ? -1 : a.c.date > b.c.date ? 1 : a.i - b.i)).map(({ c }) => {
       const p = Math.min(rest, c.amount); rest -= p
       return { month: c.date, due: c.amount, paid: p, left: c.amount - p, manualId: c.manualId, note: c.note }
@@ -134,13 +136,19 @@ export class Book {
   debtTotal(s: SubscriberE) { return sum(this.debts(s), d => d.left) }
   /** A subscriber brought from a backup keeps the credit balance he had there; others have what he paid beyond everything due. */
   balanceOf(s: SubscriberE) {
-    if (autoFrom(s.note)) return this.storedCredit.get(s.id) ?? 0
-    return Math.max(0, (this.paidTotal.get(s.id) ?? 0) - sum(this.charges(s), c => c.due))
+    const led = this.storedCredit.get(s.id) ?? 0
+    const paid = this.paidTotal.get(s.id) ?? 0, due = sum(this.charges(s), c => c.due)
+    // a subscriber brought from a backup keeps exactly his ledger balance (less his debt when the option is on)
+    if (autoFrom(s.note)) return Math.max(0, this.creditNet ? led - Math.max(0, due - paid) : led)
+    return Math.max(0, paid + led - due)
   }
+  /** The credit ledger of one subscriber, newest first. */
+  ledgerOf(s: SubscriberE) { return this.eff.filter(p => isCredit(p) && p.subscriberId === s.id).sort((x, y) => y.createdAt - x.createdAt) }
+  creditLedger(s: SubscriberE) { return this.storedCredit.get(s.id) ?? 0 }
   /** Credit shown in the month's list: the stored balance (plus what he overpaid in a month after the import), or the month's overpayment. */
   creditOf(s: SubscriberE) {
     const over = Math.max(0, this.paid(s) - this.due(s)), a = autoFrom(s.note)
-    if (a) return (this.storedCredit.get(s.id) ?? 0) + (this.month >= a ? over : 0)
+    if (a) return this.creditNet ? this.balanceOf(s) : Math.max(0, this.storedCredit.get(s.id) ?? 0) + (this.month >= a ? over : 0)
     return this.active.includes(s) ? over : 0
   }
   typeName(s: SubscriberE) { return this.types.find(t => t.id === s.typeId)?.name ?? '—' }

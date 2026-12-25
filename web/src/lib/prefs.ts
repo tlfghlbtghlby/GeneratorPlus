@@ -19,6 +19,8 @@ export const lp = {
   accName: () => g('acc_name') ?? '', setAccName: (v: string) => s('acc_name', v),
   autoSync: () => gb('auto_sync', true), setAutoSync: (v: boolean) => sb('auto_sync', v),
   autoPrint: () => (g('auto_print') != null ? gb('auto_print', false) : lp.printer() !== ''), setAutoPrint: (v: boolean) => sb('auto_print', v),
+  /** When on, a subscriber's credit balance is taken off his debt (the credit ledger itself is never touched). */
+  creditNet: () => gb('credit_net', false), setCreditNet: (v: boolean) => sb('credit_net', v),
   waOn: () => gb('wa_on', true), setWaOn: (v: boolean) => sb('wa_on', v),
   waAfterPay: () => gb('wa_after_pay', false), setWaAfterPay: (v: boolean) => sb('wa_after_pay', v),
   payTemplate: () => g('wa_pay_template') ?? DEFAULT_PAY_TEMPLATE, setPayTemplate: (v: string) => s('wa_pay_template', v),

@@ -146,7 +146,7 @@ function ReceiptDesignPage({ onBack }: { onBack: () => void }) {
 }
 
 function OtherSettingsPage({ onBack }: { onBack: () => void }) {
-  const [auto, setAuto] = useState(lp.autoSync()), [wa, setWa] = useState(lp.waOn()), [guardOn, setGuardOn] = useState(lp.guardOn()), [autoPr, setAutoPr] = useState(lp.autoPrint())
+  const [credNet, setCredNet] = useState(lp.creditNet()), [auto, setAuto] = useState(lp.autoSync()), [wa, setWa] = useState(lp.waOn()), [guardOn, setGuardOn] = useState(lp.guardOn()), [autoPr, setAutoPr] = useState(lp.autoPrint())
   const [tpl, setTpl] = useState(lp.template()), [waPay, setWaPay] = useState(lp.waAfterPay()), [payTpl, setPayTpl] = useState(lp.payTemplate())
   return (
     <div className="page"><PageTop title="اعدادات اخرى" onBack={onBack} />
@@ -155,6 +155,8 @@ function OtherSettingsPage({ onBack }: { onBack: () => void }) {
         <Check label="تفعيل إرسال رسالة على الوتساب" checked={wa} onChange={setWa} surface />
         <Check label="طلب التأكيد عند الحذف الحرج" checked={guardOn} onChange={setGuardOn} surface />
         <Check label="طباعة الوصل تلقائياً بعد التسديد" checked={autoPr} onChange={setAutoPr} surface />
+        <Check label="حساب الرصيد من الدين" checked={credNet} onChange={setCredNet} surface />
+        <div className="sub small">عند التفعيل يُخصم رصيد المشترك من دينه تلقائياً. دفتر الرصيد يبقى محفوظاً كما هو، وعند الإطفاء يعود الحساب إلى وضعه السابق دون أي تغيير في البيانات.</div>
         <b style={{ marginTop: 6 }}>رسالة الوتساب</b>
         <div className="sub small">استخدم {'{الاسم}'} و{'{المبلغ}'} و{'{الشهر}'} وسيتم استبدالها تلقائياً.</div>
         <Field label="" value={tpl} onChange={setTpl} multiline rows={3} />
@@ -164,7 +166,7 @@ function OtherSettingsPage({ onBack }: { onBack: () => void }) {
         <Field label="" value={payTpl} onChange={setPayTpl} multiline rows={3} />
       </div>
       <div className="foot"><Btn kind="round" full onClick={() => {
-        lp.setAutoSync(auto); lp.setWaOn(wa); lp.setGuard(guardOn); lp.setAutoPrint(autoPr)
+        lp.setCreditNet(credNet); window.dispatchEvent(new Event('gp-prefs')); lp.setAutoSync(auto); lp.setWaOn(wa); lp.setGuard(guardOn); lp.setAutoPrint(autoPr)
         lp.setTemplate(tpl.trim() ? tpl : DEFAULT_TEMPLATE); lp.setWaAfterPay(waPay); lp.setPayTemplate(payTpl.trim() ? payTpl : DEFAULT_PAY_TEMPLATE); onBack()
       }}>حفظ التغييرات</Btn></div>
     </div>)

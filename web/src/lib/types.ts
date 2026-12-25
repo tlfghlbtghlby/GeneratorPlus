@@ -33,6 +33,9 @@ export interface FuseE extends Base { boardId: string; name: string }
 /** A credit balance carried over from a backup: kept as a payment row that is not cash and does not settle debts. */
 export const CREDIT_MARK = '◈'
 export const isCredit = (p: { note: string }) => p.note.startsWith(CREDIT_MARK)
+/** Money taken out of the credit balance (paid out in cash, or used to pay a debt): the row's amount stays positive, the mark says which way it goes. */
+export const CREDIT_OUT = CREDIT_MARK + '−'
+export const creditSigned = (p: { note: string; amount: number }) => (p.note.startsWith(CREDIT_OUT) ? -p.amount : p.amount)
 export const WAIVE_MARK = '⊘'
 export const isWaive = (p: { note: string }) => p.note.startsWith(WAIVE_MARK)
 

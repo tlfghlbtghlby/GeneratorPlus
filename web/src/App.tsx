@@ -28,6 +28,8 @@ try { navigator.storage?.persist?.() } catch { /* ignore */ }
 export default function App() {
   const [scr, setScr] = useState<Screen>({ k: 'loading' })
   const [, theme] = useState(0)
+  const [prefsVer, setPrefsVer] = useState(0)
+  useEffect(() => { const f = () => setPrefsVer(v => v + 1); window.addEventListener('gp-prefs', f); return () => window.removeEventListener('gp-prefs', f) }, [])
   const restoreTheme = () => { applyAppearance(); theme(x => x + 1) }
   useEffect(() => { const m = window.matchMedia?.('(prefers-color-scheme: dark)'); m?.addEventListener?.('change', applyAppearance); return () => m?.removeEventListener?.('change', applyAppearance) }, [])
 
@@ -137,7 +139,7 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
   }, []) // eslint-disable-line
 
   const visibleSubs = useMemo(() => (data && Me.accountant && Me.boardIds.size ? data.subs.filter(s => Me.boardIds.has(s.boardId)) : data?.subs ?? []), [data, Me.boardIds.size]) // eslint-disable-line
-  const book = useMemo(() => data ? new Book(data.types, visibleSubs, data.pays, month, data.res, data.wallet, data.prices, data.manual, data.boards, data.fuses, data.removedAmps) : null, [data, visibleSubs, month])
+  const book = useMemo(() => data ? new Book(data.types, visibleSubs, data.pays, month, data.res, data.wallet, data.prices, data.manual, data.boards, data.fuses, data.removedAmps, lp.creditNet()) : null, [data, visibleSubs, month, prefsVer])
   useEffect(() => {
     const uid = api.userId; if (!uid || !ready) return
     ;(async () => {

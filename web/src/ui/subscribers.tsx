@@ -4,7 +4,7 @@ import { put, nextSerial, softDelete, touch } from '../lib/db'
 import { OldPay } from '../lib/oldpay'
 import { ActLog, lp, reminderText } from '../lib/prefs'
 import { STATEMENT_URL, multiReceiptText, receiptText } from '../lib/receipt'
-import { DebtE, DebtRow, Note, PaymentE, SubscriberE, WAIVE_MARK, isOff, isWaive, plainNote, withOff } from '../lib/types'
+import { CREDIT_MARK, CREDIT_OUT, DebtE, DebtRow, Note, PaymentE, SubscriberE, WAIVE_MARK, autoFrom, creditSigned, isOff, isWaive, plainNote, withOff } from '../lib/types'
 import { PHONE_RULE, money, monthLabel, phoneLen, uuid, waLink, ymd } from '../lib/util'
 import { ActionCard, Btn, Card, Check, DateSelects, Dialog, Empty, Field, PageTop, Sheet, guard, toast } from './kit'
 import { InfoRow, PAY_STATES, PayStateKey, copyText, openLink, payState, shareText } from './common'
@@ -159,7 +159,7 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
   const [payFor, setPayFor] = useState<DebtRow | null>(null), [debtOpt, setDebtOpt] = useState<DebtRow | null>(null)
   const [addDebt, setAddDebt] = useState(false), [multi, setMulti] = useState(false)
   const [detail, setDetail] = useState<PaymentE | null>(null), [adjust, setAdjust] = useState<PaymentE | null>(null)
-  const [showGone, setShowGone] = useState(false)
+  const [showGone, setShowGone] = useState(false), [credit, setCredit] = useState<'out' | 'use' | null>(null)
   useEffect(() => { if (!s) onBack() }, [s]) // eslint-disable-line
   if (!s) return null
   if (editing) return <SubscriberForm cur={s} onClose={() => setEditing(false)} onDeleted={onBack} />
@@ -202,6 +202,16 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
             <b className="w1" style={{ fontSize: '1.0625rem' }}>الرصيد</b>
             <b style={{ background: 'color-mix(in srgb, var(--primary) 20%, transparent)', borderRadius: 16, padding: '12px 16px' }}>{money(b.balanceOf(s))}</b>
           </div>
+          {!readOnly && Me.can('pay') && b.balanceOf(s) > 0 && <div className="row gap6" style={{ marginTop: 10 }}>
+            <Btn kind="out" size="sm" onClick={() => setCredit('out')}>سحب من الرصيد</Btn>
+            {!b.creditNet && autoFrom(s.note) && b.creditLedger(s) > 0 && b.debtTotal(s) > 0 && <Btn kind="out" size="sm" onClick={() => setCredit('use')}>تسديد من الرصيد</Btn>}
+          </div>}
+          {b.ledgerOf(s).length > 0 && <div className="col gap6" style={{ marginTop: 10 }}>
+            <span className="sub small">سجل الرصيد</span>
+            {b.ledgerOf(s).slice(0, 12).map(p => <div key={p.id} className="row gap6 small">
+              <span className="w1">{ymd(p.createdAt)} · {p.note.replace(CREDIT_OUT, '').replace(CREDIT_MARK, '').trim() || 'رصيد'}</span>
+              <b style={{ color: creditSigned(p) < 0 ? '#C0392B' : '#2E7D32' }}>{creditSigned(p) < 0 ? '−' : '+'}{money(p.amount)}</b></div>)}
+          </div>}
         </Card>
         <div className="row gap6">
           <b className="w1" style={{ fontSize: '1.125rem' }}>سجل المستحقات</b>
@@ -259,7 +269,32 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
           onClose={() => setDetail(null)} locked={OldPay.locked(p)} onAdjust={!readOnly && !Me.accountant && p.deletedAt == null ? () => { setAdjust(p); setDetail(null) } : null} />
       })()}
       {adjust && <AdjustPayDialog p={adjust} s={s} onClose={() => setAdjust(null)} />}
+      {credit && <CreditSheet s={s} mode={credit} onClose={() => setCredit(null)} />}
     </div>
+  )
+}
+
+/** Takes money out of the credit ledger: paid back in cash ('out'), or used to pay the debt ('use'). The ledger only ever gains rows, so nothing is lost when the option is switched. */
+function CreditSheet({ s, mode, onClose }: { s: SubscriberE; mode: 'out' | 'use'; onClose: () => void }) {
+  const { book: b } = useApp()
+  const max = mode === 'use' ? Math.min(b.balanceOf(s), b.debtTotal(s)) : b.balanceOf(s)
+  const [amount, setAmount] = useState(String(max)), [err, setErr] = useState('')
+  return (
+    <Sheet onClose={onClose}>
+      <h3>{mode === 'use' ? 'تسديد من الرصيد' : 'سحب من الرصيد'} — {s.name}</h3>
+      <div className="sub small">{mode === 'use' ? 'يُخصم المبلغ من الرصيد ويُسدَّد به أقدم دين، ولا يُحسب كنقد جديد.' : 'يُخصم المبلغ من الرصيد عند إعطائه نقداً للمشترك.'} الحد الأعلى {money(max)}.</div>
+      <Field label="المبلغ" value={amount} onChange={v => setAmount(v.replace(/\D/g, '').slice(0, 10))} num />
+      {err && <div className="err">{err}</div>}
+      <Btn kind="round" full onClick={async () => {
+        const a = +amount; if (!(a > 0)) { setErr('اكتب المبلغ'); return }
+        if (a > max) { setErr('المبلغ أكبر من المتاح: ' + money(max)); return }
+        const t = Date.now()
+        const row = (id: string, note: string, at: number): PaymentE => ({ id, subscriberId: s.id, amount: a, month: b.month, note, createdAt: at, createdBy: Me.id, ...base(at) })
+        if (mode === 'use') await put('payments', row(uuid(), WAIVE_MARK + ' تسديد من الرصيد', t + 1))
+        await put('payments', row(uuid(), CREDIT_OUT + (mode === 'use' ? ' تسديد دين' : ' سحب نقدي'), t))
+        ActLog.add((mode === 'use' ? 'تسديد من الرصيد ' : 'سحب من الرصيد ') + money(a) + ' — ' + s.name); onClose()
+      }}>تأكيد</Btn>
+    </Sheet>
   )
 }
 
