@@ -22,6 +22,11 @@ export class SyncEngine {
   state: SyncState
   private listeners = new Set<() => void>()
   private busy = false
+  private cancelled = false
+  private paused = false
+  /** Stops the running sync at the next safe point and keeps automatic syncing off until the owner presses «مزامنة الآن». */
+  stop() { this.paused = true; this.cancelled = true }
+  private check() { if (this.cancelled) throw new Error('STOPPED') }
   private key: string
   constructor(private limited: boolean) {
     this.key = `sync_${api.userId}${limited ? '_acc' : ''}_`
@@ -53,7 +58,9 @@ export class SyncEngine {
 
   async run(force = false) {
     if (!api.userId || this.busy) return
-    this.busy = true
+    if (force) this.paused = false
+    else if (this.paused) return
+    this.busy = true; this.cancelled = false
     try {
       this.set({ running: true, lastOk: this.state.lastOk, error: '' })
       if (force) await resetAttempts()
@@ -67,6 +74,7 @@ export class SyncEngine {
       try { await this.pullPurged() } catch (e) { if (isOffline(e)) throw e }
       const now = Date.now(); this.setp('lastOk', String(now)); this.set({ running: false, lastOk: now, error: '' })
     } catch (e) {
+      if (e instanceof Error && e.message === 'STOPPED') { this.set({ running: false, lastOk: this.state.lastOk, error: 'تم إيقاف المزامنة. اضغط «مزامنة الآن» لتشغيلها.' }); return }
       this.set({ running: false, lastOk: this.state.lastOk, error: e instanceof ApiException ? e.message : 'تعذرت المزامنة، سنعيد المحاولة تلقائياً' })
     } finally { this.busy = false }
   }
@@ -93,6 +101,7 @@ export class SyncEngine {
     let ok: T_[] = [], failed: string[] = []
     try {
       for (const r of rows) {
+        this.check()
         try { await f(r); ok.push(r) }
         catch (e) { if (isOffline(e)) throw e; failed.push(r.id) }
         if (ok.length + failed.length >= 50) { await this.mark(t, ok, failed); ok = []; failed = [] }
@@ -103,6 +112,7 @@ export class SyncEngine {
   private async bulkNew<T extends { id: string; updatedAt: number; pushed?: boolean }>(t: TName, table: string, rows: T[], build: (r: T) => object) {
     const fresh = rows.filter(r => !r.pushed)
     for (let i = 0; i < fresh.length; i += 200) {
+      this.check()
       const chunk = fresh.slice(i, i + 200)
       try {
         const ok = await api.insertRows(table, chunk.map(build))
@@ -174,6 +184,7 @@ export class SyncEngine {
     const since = cur ? iso(api.parseServerTime(cur) - OVERLAP_MS) : null
     let offset = 0, newest = cur
     for (;;) {
+      this.check()
       const page = await api.pull(table, since, offset, PAGE)
       // one database change per page: the screens refresh once per page instead of once per row
       const D = db()

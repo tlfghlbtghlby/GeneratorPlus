@@ -88,6 +88,9 @@ export async function restore(t: TName, id: string, now = Date.now()) {
   await db().tbl(t).where('id').equals(id).modify({ deletedAt: null, updatedAt: now, dirty: true, attempts: 0 })
 }
 export async function wipeAll(now = Date.now()) {
+  // rows that never reached the server are simply erased here: nothing to upload, nothing to delete there
+  for (const t of ['payments', 'manual_debts', 'subscribers', 'fuses', 'boards', 'resources', 'ops_entries', 'wallet_entries', 'amp_prices', 'sub_types'] as TName[])
+    await db().tbl(t).toCollection().filter((r: any) => !r.pushed).delete()
   for (const t of ['payments', 'manual_debts', 'subscribers', 'fuses', 'boards', 'resources', 'ops_entries', 'wallet_entries', 'amp_prices', 'sub_types'] as TName[]) {
     await db().tbl(t).toCollection().filter((r: any) => r.deletedAt == null).modify({ deletedAt: now, updatedAt: now, dirty: true, attempts: 0 })
   }

@@ -81,7 +81,9 @@ function SyncCard() {
       {st.error && <div className="err small">{st.error}</div>}
       <div className="sub small">بياناتك تُحفظ على الهاتف أولاً وتُرسل تلقائياً عند توفر الإنترنت.</div>
       {st.running && <SyncBar st={st} />}
-      <Btn full disabled={st.running} onClick={() => sync.run(true)} style={{ borderRadius: 14 }}>{st.running ? 'جاري المزامنة…' : 'مزامنة الآن'}</Btn>
+      {st.running
+        ? <Btn full kind="text danger" onClick={() => sync.stop()} style={{ borderRadius: 14 }}>⏹ إيقاف المزامنة</Btn>
+        : <Btn full onClick={() => sync.run(true)} style={{ borderRadius: 14 }}>مزامنة الآن</Btn>}
     </div></Card>)
 }
 

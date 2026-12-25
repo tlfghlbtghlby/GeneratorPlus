@@ -81,7 +81,7 @@ function SyncStrip({ sync }: { sync: SyncEngine }) {
   const up = st.phase === 'up'
   return (
     <div style={{ padding: '6px 14px 8px', background: 'var(--surface, transparent)' }}>
-      <div className="row" style={{ fontSize: '.8rem' }}><b className="w1">{up ? '⬆️ رفع: ' : '⬇️ استلام: '}<span className="sub">{st.detail}</span></b><b>{st.pct ?? 0}%</b></div>
+      <div className="row" style={{ fontSize: '.8rem' }}><b className="w1">{up ? '⬆️ رفع: ' : '⬇️ استلام: '}<span className="sub">{st.detail}</span></b><b>{st.pct ?? 0}%</b><button style={{ marginInlineStart: 10, color: '#D64545', fontWeight: 700 }} onClick={() => sync.stop()}>⏹ إيقاف</button></div>
       <div style={{ height: 6, borderRadius: 3, background: 'color-mix(in srgb, var(--primary) 20%, transparent)', overflow: 'hidden', marginTop: 4 }}>
         <div style={{ height: '100%', width: (st.pct ?? 0) + '%', background: up ? '#2E9E5B' : 'var(--primary)', transition: 'width .2s' }} /></div>
     </div>)
