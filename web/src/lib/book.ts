@@ -1,0 +1,137 @@
+import { AmpPriceE, BoardE, DebtE, DebtRow, FuseE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE, WRow, isWaive } from './types'
+import { currentMonth, monthKeyOf, shiftMonth, ymd } from './util'
+
+class Ch { constructor(public date: string, public amount: number, public manualId: string | null = null, public note = '') {} }
+const sum = <T,>(a: T[], f: (x: T) => number) => a.reduce((s, x) => s + f(x), 0)
+
+/** Everything the screens need, worked out once per change (a faithful port of the Android `Book`). */
+export class Book {
+  private eff: PaymentE[]
+  pays: PaymentE[]
+  waives: PaymentE[]
+  private price: Record<string, number>
+  active: SubscriberE[]
+  constructor(
+    public types: SubTypeE[], public subs: SubscriberE[], allPays: PaymentE[], public month: string,
+    public res: ResourceE[] = [], public wallet: WalletE[] = [], public prices: AmpPriceE[] = [], public manual: DebtE[] = [],
+    public boards: BoardE[] = [], public fuses: FuseE[] = [], public removed: AmpPriceE[] = [],
+  ) {
+    const isAgg = (p: PaymentE) => p.note.startsWith('⊕') || p.note.startsWith('⊘ ⊕')
+    const aggs = allPays.filter(isAgg)
+    if (aggs.length === 0) this.eff = allPays
+    else {
+      const firstOrig = new Map<string, number>()
+      allPays.filter(p => !isAgg(p)).forEach(p => { const c = firstOrig.get(p.subscriberId); if (c === undefined || p.createdAt < c) firstOrig.set(p.subscriberId, p.createdAt) })
+      const keep = new Set<string>()
+      const bySub = new Map<string, PaymentE[]>()
+      aggs.forEach(p => { const l = bySub.get(p.subscriberId) ?? []; l.push(p); bySub.set(p.subscriberId, l) })
+      bySub.forEach((list, sid) => {
+        for (const w of [true, false]) {
+          const l = list.filter(p => isWaive(p) === w); if (!l.length) continue
+          const latest = l.reduce((a, b) => (b.createdAt > a.createdAt ? b : a))
+          const fo = firstOrig.get(sid)
+          if (fo === undefined || fo > latest.createdAt) keep.add(latest.id)
+        }
+      })
+      this.eff = allPays.filter(p => !isAgg(p) || keep.has(p.id))
+    }
+    this.pays = this.eff.filter(p => !isWaive(p))
+    this.waives = this.eff.filter(p => isWaive(p))
+    this.price = Object.fromEntries(types.map(t => [t.id, t.ampPrice]))
+    this.active = subs.filter(s => monthKeyOf(s.createdAt) <= month)
+  }
+  /** Price for a month = sum of all pricings added for that month; if none, the type's base price. */
+  priceAt(typeId: string, m: string): number {
+    const l = this.prices.filter(p => p.typeId === typeId && p.month.startsWith(m))
+    return l.length ? sum(l, p => p.price) : (this.price[typeId] ?? 0)
+  }
+  fixedStart(s: SubscriberE) {
+    const k = monthKeyOf(s.createdAt)
+    return new Date(s.createdAt).getDate() === 1 ? k : shiftMonth(k, 1)
+  }
+  dueIn(s: SubscriberE, m: string) {
+    if (s.isFree) return 0
+    if (s.fixedAmount > 0) return m >= this.fixedStart(s) ? s.fixedAmount : 0
+    return s.amps * this.priceAt(s.typeId, m)
+  }
+  paidIn(s: SubscriberE, m: string) { return sum([...this.pays, ...this.waives].filter(p => p.subscriberId === s.id && p.month === m), p => p.amount) }
+  charges(s: SubscriberE): DebtRow[] {
+    const start = monthKeyOf(s.createdAt), end = currentMonth()
+    const since = ymd(s.createdAt)
+    const full = (m: string) => (m.length === 7 ? m + '-01' : m)
+    const own = this.prices.filter(p => p.typeId === s.typeId && p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start))
+    const list: Ch[] = []
+    if (s.isFree) { /* no automatic charges */ }
+    else if (s.fixedAmount > 0) {
+      let m = this.fixedStart(s), n = 0
+      while (m <= end && n < 240) { list.push(new Ch(m + '-01', s.fixedAmount)); m = shiftMonth(m, 1); n++ }
+    } else {
+      own.forEach(p => list.push(new Ch(full(p.month), s.amps * p.price)))
+      const base = this.price[s.typeId] ?? 0
+      if (base > 0) {
+        let m = start, n = 0
+        while (m <= end && n < 120) {
+          if (!this.prices.some(p => p.typeId === s.typeId && p.month.startsWith(m))) list.push(new Ch(m + '-01', s.amps * base))
+          m = shiftMonth(m, 1); n++
+        }
+      }
+    }
+    this.manual.filter(d => d.subscriberId === s.id).forEach(d => list.push(new Ch(d.date, d.amount, d.id, d.note)))
+    let rest = sum([...this.pays, ...this.waives].filter(p => p.subscriberId === s.id), p => p.amount)
+    return list.map((c, i) => ({ c, i })).sort((a, b) => (a.c.date < b.c.date ? -1 : a.c.date > b.c.date ? 1 : a.i - b.i)).map(({ c }) => {
+      const p = Math.min(rest, c.amount); rest -= p
+      return { month: c.date, due: c.amount, paid: p, left: c.amount - p, manualId: c.manualId, note: c.note }
+    })
+  }
+  removedFor(s: SubscriberE): DebtRow[] {
+    if (s.isFree || s.fixedAmount > 0) return []
+    const start = monthKeyOf(s.createdAt), end = currentMonth(), since = ymd(s.createdAt)
+    const full = (m: string) => (m.length === 7 ? m + '-01' : m)
+    return this.removed.filter(p => p.typeId === s.typeId && p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start))
+      .sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : 0))
+      .map(p => ({ month: full(p.month), due: s.amps * p.price, paid: 0, left: 0, note: '' }))
+  }
+  removedMonths(s: SubscriberE): Set<string> {
+    return new Set(this.removed.filter(r => r.typeId === s.typeId && !this.prices.some(p => p.typeId === s.typeId && p.month.slice(0, 7) === r.month.slice(0, 7)) && (this.price[s.typeId] ?? 0) <= 0).map(r => r.month.slice(0, 7)))
+  }
+  debts(s: SubscriberE) { return this.charges(s).filter(c => c.left > 0) }
+  debtTotal(s: SubscriberE) { return sum(this.debts(s), d => d.left) }
+  balanceOf(s: SubscriberE) {
+    return Math.max(0, sum([...this.pays, ...this.waives].filter(p => p.subscriberId === s.id), p => p.amount) - sum(this.charges(s), c => c.due))
+  }
+  typeName(s: SubscriberE) { return this.types.find(t => t.id === s.typeId)?.name ?? '—' }
+  due(s: SubscriberE) { return this.dueIn(s, this.month) }
+  paid(s: SubscriberE) { return this.paidIn(s, this.month) }
+  left(s: SubscriberE) { return Math.max(0, this.due(s) - this.paid(s)) }
+  get totalDue() { return sum(this.active, s => this.due(s)) }
+  get totalPaid() { return sum(this.pays.filter(p => p.month === this.month), p => p.amount) }
+  get totalLeft() { return sum(this.active, s => this.left(s)) }
+  get totalCredit() { return sum(this.active, s => Math.max(0, this.paid(s) - this.due(s))) }
+  get paidAmps() { return sum(this.active, s => s.amps) }
+  get giftAmps() { return sum(this.active, s => s.giftAmps) }
+  get totalAmps() { return this.paidAmps + this.giftAmps }
+  get totalExpenses() { return sum(this.res.filter(r => r.month === this.month), r => r.amount) }
+  get net() { return this.totalPaid - this.totalExpenses }
+  get walletStart() { const l = this.wallet.filter(w => w.type === 'start'); return l.length ? Math.min(...l.map(w => w.createdAt)) : Number.MAX_SAFE_INTEGER }
+  walletRows(owner: string): WRow[] {
+    const st = this.walletStart, out: WRow[] = []
+    const names = new Map(this.subs.map(s => [s.id, s.name]))
+    this.wallet.filter(w => w.type !== 'start').forEach(w => {
+      if (w.type.startsWith('settle')) {
+        const label = w.type === 'settle_full' ? 'تحاسب كامل' : 'تحاسب جزئي'
+        out.push({ id: w.id, type: 'settle', signed: -w.amount, title: label, desc: w.note, acc: w.withAcc, time: w.createdAt, deletable: true, extra: '' })
+        out.push({ id: w.id, type: 'settle_in', signed: w.amount, title: `استلام من محاسب (${label})`, desc: w.note, acc: '', time: w.createdAt, deletable: false, extra: w.withAcc })
+      } else if (w.kind === 'deposit') out.push({ id: w.id, type: 'deposit', signed: w.amount, title: 'إيداع', desc: w.note, acc: '', time: w.createdAt, deletable: true, extra: '' })
+      else out.push({ id: w.id, type: 'withdraw', signed: -w.amount, title: 'سحب', desc: w.note, acc: '', time: w.createdAt, deletable: true, extra: '' })
+    })
+    this.pays.filter(p => p.deletedAt == null && p.createdAt >= st).forEach(p => {
+      const acc = !p.createdBy || p.createdBy === owner ? '' : p.createdBy
+      out.push({ id: p.id, type: 'payment', signed: p.amount, title: 'تسديد', desc: names.get(p.subscriberId) ?? '', acc, time: p.createdAt, deletable: false, extra: p.month })
+    })
+    this.res.filter(r => r.deletedAt == null && r.createdAt >= st).forEach(r => {
+      out.push({ id: r.id, type: 'expense', signed: -r.amount, title: 'مصروفات', desc: r.note, acc: '', time: r.createdAt, deletable: false, extra: r.kind })
+    })
+    return out.sort((a, b) => b.time - a.time)
+  }
+  get walletBalance() { return sum(this.walletRows(''), r => r.signed) }
+}

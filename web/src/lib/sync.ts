@@ -1,0 +1,212 @@
+import { api, ApiException, isOffline } from './api'
+import { db, dropClean, resetAttempts, put } from './db'
+import type { TName } from './db'
+import { AmpPriceE, BoardE, DebtE, FuseE, OpsE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE } from './types'
+
+export interface SyncState { running: boolean; lastOk: number; error: string }
+const MAX_TRIES = 5, OVERLAP_MS = 120_000, PAGE = 500
+
+const iso = (ms: number) => new Date(ms).toISOString()
+const fullDate = (m: string) => (m.length === 7 ? m + '-01' : m)
+const isoOrNull = (ms: number | null) => (ms == null ? null : iso(ms))
+const nn = (v: any) => (v == null ? '' : v)
+const num = (v: any) => Math.trunc(Number(v) || 0)
+
+/**
+ * Local-first sync: every change is saved on the device first, marked "dirty", then sent in the background.
+ * Changes made elsewhere are fetched by "updated_at" with a small overlap. Rows that keep failing are skipped after
+ * a few tries; the "sync now" button gives them another chance.
+ */
+export class SyncEngine {
+  state: SyncState
+  private listeners = new Set<() => void>()
+  private busy = false
+  private key: string
+  constructor(private limited: boolean) {
+    this.key = `sync_${api.userId}${limited ? '_acc' : ''}_`
+    if (localStorage.getItem(this.key + 'tok_v1') !== '1') { localStorage.removeItem(this.key + 'cursor_subscribers'); localStorage.setItem(this.key + 'tok_v1', '1') }
+    this.state = { running: false, lastOk: +(localStorage.getItem(this.key + 'lastOk') ?? 0), error: '' }
+  }
+  subscribe(f: () => void) { this.listeners.add(f); return () => { this.listeners.delete(f) } }
+  private set(s: SyncState) { this.state = s; this.listeners.forEach(f => f()) }
+  private get = (k: string) => localStorage.getItem(this.key + k)
+  private setp = (k: string, v: string) => localStorage.setItem(this.key + k, v)
+  private get owner() { return api.dataOwner ?? api.userId }
+  private editMs = (local: number) => Math.min(local + api.clockOffset, Date.now() + api.clockOffset)
+  private srvEdit(o: any) { return api.parseServerTime(o.edited_at == null ? o.updated_at : o.edited_at) }
+  private editTime(o: any) { return this.srvEdit(o) - api.clockOffset }
+  private localWins(dirty: boolean | undefined, localUpdated: number, o: any) { return dirty === true && localUpdated + api.clockOffset >= this.srvEdit(o) }
+  private insertEd(table: string, updatedAt: number, row: any) { return api.insertRow(table, { ...row, edited_at: iso(this.editMs(updatedAt)) }) }
+  private async patchNew(table: string, id: string, updatedAt: number, fields: any) {
+    const e = iso(this.editMs(updatedAt))
+    const ok = await api.patchRowIfNewer(table, id, { ...fields, edited_at: e }, e)
+    if (!ok) this.rewind(table, updatedAt)
+    return ok
+  }
+  private rewind(table: string, updatedAt: number) {
+    const k = 'cursor_' + table, back = iso(this.editMs(updatedAt) - 10 * 60_000), cur = this.get(k)
+    if (cur == null || api.parseServerTime(cur) > api.parseServerTime(back)) this.setp(k, back)
+  }
+
+  async run(force = false) {
+    if (!api.userId || this.busy) return
+    this.busy = true
+    try {
+      this.set({ running: true, lastOk: this.state.lastOk, error: '' })
+      if (force) await resetAttempts()
+      await this.pull(); await this.push(); await this.pushMore()
+      try { await this.pullPurged() } catch (e) { if (isOffline(e)) throw e }
+      const now = Date.now(); this.setp('lastOk', String(now)); this.set({ running: false, lastOk: now, error: '' })
+    } catch (e) {
+      this.set({ running: false, lastOk: this.state.lastOk, error: e instanceof ApiException ? e.message : 'تعذرت المزامنة، سنعيد المحاولة تلقائياً' })
+    } finally { this.busy = false }
+  }
+
+  private dirtyOf<T>(t: TName): Promise<T[]> { return db().tbl(t).toArray().then(l => l.filter((r: any) => r.dirty && r.attempts < MAX_TRIES)) }
+  private async step<T extends { id: string; updatedAt: number }>(t: TName, rows: T[], f: (r: T) => Promise<void>) {
+    for (const r of rows) {
+      try {
+        await f(r)
+        await db().tbl(t).where('id').equals(r.id).modify((x: any) => { x.pushed = true; x.attempts = 0; if (x.updatedAt === r.updatedAt) x.dirty = false })
+      } catch (e) {
+        if (isOffline(e)) throw e
+        await db().tbl(t).where('id').equals(r.id).modify((x: any) => { x.attempts = (x.attempts ?? 0) + 1 })
+      }
+    }
+  }
+
+  private async push() {
+    const owner = this.owner; if (!owner) return
+    await this.step('sub_types', await this.dirtyOf<SubTypeE>('sub_types'), async t => {
+      if (!t.pushed) await this.insertEd('sub_types', t.updatedAt, { id: t.id, owner_id: owner, name: t.name, amp_price: t.ampPrice })
+      await this.patchNew('sub_types', t.id, t.updatedAt, { name: t.name, amp_price: t.ampPrice, deleted_at: isoOrNull(t.deletedAt) })
+    })
+    await this.step('boards', await this.dirtyOf<BoardE>('boards'), async b => {
+      if (!b.pushed) await this.insertEd('boards', b.updatedAt, { id: b.id, owner_id: owner, name: b.name })
+      await this.patchNew('boards', b.id, b.updatedAt, { name: b.name, deleted_at: isoOrNull(b.deletedAt) })
+    })
+    await this.step('fuses', await this.dirtyOf<FuseE>('fuses'), async f => {
+      if (!f.pushed) await this.insertEd('fuses', f.updatedAt, { id: f.id, owner_id: owner, board_id: f.boardId, name: f.name })
+      await this.patchNew('fuses', f.id, f.updatedAt, { name: f.name, board_id: f.boardId, deleted_at: isoOrNull(f.deletedAt) })
+    })
+    await this.step('subscribers', await this.dirtyOf<SubscriberE>('subscribers'), async s => {
+      const mutable = { name: s.name, phone: s.phone, amps: s.amps, serial: s.serial, notes: s.note,
+        sub_type_id: s.typeId || null, board_id: s.boardId || null, fuse_id: s.fuseId || null,
+        fixed_amount: s.fixedAmount, gift_amps: s.giftAmps, is_free: s.isFree, house_number: s.houseNumber, deleted_at: isoOrNull(s.deletedAt) }
+      if (!s.pushed) await this.insertEd('subscribers', s.updatedAt, { ...mutable, id: s.id, owner_id: owner })
+      await this.patchNew('subscribers', s.id, s.updatedAt, mutable)
+    })
+    await this.step('payments', await this.dirtyOf<PaymentE>('payments'), async p => {
+      if (!p.pushed) await api.insertRow('payments', { id: p.id, owner_id: owner, subscriber_id: p.subscriberId, amount: p.amount, month: p.month + '-01', note: p.note, paid_at: iso(p.createdAt) })
+      // A payment's amount can never be edited; only its deletion mark changes.
+      if (p.pushed || p.deletedAt != null) await api.patchRow('payments', p.id, { deleted_at: isoOrNull(p.deletedAt) })
+    })
+  }
+
+  private async pushMore() {
+    const owner = this.owner; if (!owner) return
+    await this.step('resources', await this.dirtyOf<ResourceE>('resources'), async r => {
+      if (!r.pushed) await api.insertRow('resources', { id: r.id, owner_id: owner, kind: r.kind, amount: r.amount, month: r.month + '-01', note: r.note })
+      if (r.pushed || r.deletedAt != null) await api.patchRow('resources', r.id, { deleted_at: isoOrNull(r.deletedAt) })
+    })
+    await this.step('ops_entries', await this.dirtyOf<OpsE>('ops_entries'), async e => {
+      if (!e.pushed) await api.insertRow('ops_entries', { id: e.id, owner_id: owner, kind: e.kind, value: e.value, note: e.note })
+      if (e.pushed || e.deletedAt != null) await api.patchRow('ops_entries', e.id, { deleted_at: isoOrNull(e.deletedAt) })
+    })
+    await this.step('manual_debts', await this.dirtyOf<DebtE>('manual_debts'), async a => {
+      if (!a.pushed) await this.insertEd('manual_debts', a.updatedAt, { id: a.id, owner_id: owner, subscriber_id: a.subscriberId, amount: a.amount, due_date: a.date, note: a.note })
+      await this.patchNew('manual_debts', a.id, a.updatedAt, { amount: a.amount, due_date: a.date, note: a.note, deleted_at: isoOrNull(a.deletedAt) })
+    })
+    await this.step('amp_prices', await this.dirtyOf<AmpPriceE>('amp_prices'), async a => {
+      if (!a.pushed) await this.insertEd('amp_prices', a.updatedAt, { id: a.id, owner_id: owner, sub_type_id: a.typeId, month: fullDate(a.month), price: a.price })
+      await this.patchNew('amp_prices', a.id, a.updatedAt, { price: a.price, month: fullDate(a.month), deleted_at: isoOrNull(a.deletedAt) })
+    })
+    await this.step('wallet_entries', await this.dirtyOf<WalletE>('wallet_entries'), async w => {
+      if (!w.pushed) await api.insertRow('wallet_entries', { id: w.id, owner_id: owner, kind: w.kind, amount: w.amount, note: w.note, type: w.type, with_acc: w.withAcc })
+      if (w.pushed || w.deletedAt != null) await api.patchRow('wallet_entries', w.id, { deleted_at: isoOrNull(w.deletedAt) })
+    })
+  }
+
+  private async pullTable(table: string, apply: (o: any) => Promise<void>) {
+    const key = 'cursor_' + table, cur = this.get(key)
+    const since = cur ? iso(api.parseServerTime(cur) - OVERLAP_MS) : null
+    let offset = 0, newest = cur
+    for (;;) {
+      const page = await api.pull(table, since, offset, PAGE)
+      for (const o of page) { await apply(o); const ts: string = o.updated_at; if (newest == null || ts > newest) newest = ts }
+      if (page.length < PAGE) break
+      offset += PAGE
+    }
+    if (newest != null) this.setp(key, newest)
+  }
+  private del = (o: any) => (o.deleted_at == null ? null : api.parseServerTime(o.deleted_at))
+
+  private async pullPurged() {
+    const key = 'cursor_purged', cur = this.get(key); let newest = cur, offset = 0
+    for (;;) {
+      const page = await api.purgedSince(cur, offset)
+      for (const o of page) {
+        const m: Record<string, TName> = { boards: 'boards', fuses: 'fuses', manual_debts: 'manual_debts', sub_types: 'sub_types', amp_prices: 'amp_prices' }
+        if (m[o.tbl]) await dropClean(m[o.tbl], o.row_id)
+        if (newest == null || o.purged_at > newest) newest = o.purged_at
+      }
+      if (page.length < 1000) break
+      offset += 1000
+    }
+    if (newest != null) this.setp(key, newest)
+  }
+
+  private async pull() {
+    const D = db()
+    await this.pullTable('sub_types', async o => {
+      const l = await D.sub_types.get(o.id); if (l && this.localWins(l.dirty, l.updatedAt, o)) return
+      await put('sub_types', { id: o.id, name: o.name, ampPrice: num(o.amp_price), updatedAt: this.editTime(o), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as SubTypeE)
+    })
+    await this.pullTable('boards', async o => {
+      const l = await D.boards.get(o.id); if (l && this.localWins(l.dirty, l.updatedAt, o)) return
+      await put('boards', { id: o.id, name: o.name, updatedAt: this.editTime(o), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as BoardE)
+    })
+    await this.pullTable('fuses', async o => {
+      const l = await D.fuses.get(o.id); if (l && this.localWins(l.dirty, l.updatedAt, o)) return
+      await put('fuses', { id: o.id, boardId: o.board_id, name: o.name, updatedAt: this.editTime(o), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as FuseE)
+    })
+    await this.pullTable('subscribers', async o => {
+      const l = await D.subscribers.get(o.id); if (l && this.localWins(l.dirty, l.updatedAt, o)) return
+      await put('subscribers', { id: o.id, serial: num(o.serial), name: o.name, phone: nn(o.phone), amps: Math.round(Number(o.amps) || 0),
+        typeId: nn(o.sub_type_id), note: nn(o.notes), createdAt: api.parseServerTime(o.created_at), updatedAt: this.editTime(o), deletedAt: this.del(o),
+        dirty: false, pushed: true, attempts: 0, token: nn(o.public_token), boardId: nn(o.board_id), fuseId: nn(o.fuse_id),
+        fixedAmount: num(o.fixed_amount), giftAmps: num(o.gift_amps), isFree: o.is_free === true, houseNumber: nn(o.house_number) } as SubscriberE)
+    })
+    await this.pullTable('payments', async o => {
+      if ((await D.payments.get(o.id))?.dirty) return
+      await put('payments', { id: o.id, subscriberId: o.subscriber_id, amount: num(o.amount), month: String(o.month).slice(0, 7), note: nn(o.note),
+        createdAt: api.parseServerTime(o.created_at), updatedAt: api.parseServerTime(o.updated_at), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0, createdBy: nn(o.created_by) } as PaymentE)
+    })
+    await this.pullTable('resources', async o => {
+      if ((await D.resources.get(o.id))?.dirty) return
+      await put('resources', { id: o.id, kind: o.kind, amount: num(o.amount), month: String(o.month).slice(0, 7), note: nn(o.note),
+        createdAt: api.parseServerTime(o.created_at), updatedAt: api.parseServerTime(o.updated_at), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as ResourceE)
+    })
+    await this.pullTable('ops_entries', async o => {
+      if ((await D.ops_entries.get(o.id))?.dirty) return
+      await put('ops_entries', { id: o.id, kind: o.kind, value: Number(o.value) || 0, note: nn(o.note),
+        createdAt: api.parseServerTime(o.created_at), updatedAt: api.parseServerTime(o.updated_at), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as OpsE)
+    })
+    await this.pullTable('manual_debts', async o => {
+      const l = await D.manual_debts.get(o.id); if (l && this.localWins(l.dirty, l.updatedAt, o)) return
+      await put('manual_debts', { id: o.id, subscriberId: o.subscriber_id, amount: num(o.amount), date: o.due_date, note: nn(o.note),
+        updatedAt: this.editTime(o), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as DebtE)
+    })
+    await this.pullTable('amp_prices', async o => {
+      const l = await D.amp_prices.get(o.id); if (l && this.localWins(l.dirty, l.updatedAt, o)) return
+      await put('amp_prices', { id: o.id, typeId: o.sub_type_id, month: String(o.month).slice(0, 10), price: num(o.price),
+        updatedAt: this.editTime(o), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as AmpPriceE)
+    })
+    await this.pullTable('wallet_entries', async o => {
+      if ((await D.wallet_entries.get(o.id))?.dirty) return
+      await put('wallet_entries', { id: o.id, kind: o.kind, amount: num(o.amount), note: nn(o.note),
+        createdAt: api.parseServerTime(o.created_at), updatedAt: api.parseServerTime(o.updated_at), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0,
+        type: nn(o.type), withAcc: nn(o.with_acc) } as WalletE)
+    })
+  }
+}
