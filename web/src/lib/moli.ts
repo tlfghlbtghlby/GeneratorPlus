@@ -23,16 +23,16 @@ const num = (v: any) => (typeof v === 'number' ? v : 0)
 
 export const isMoli = (b: Uint8Array) => b.length > 100 && String.fromCharCode(b[0], b[1], b[2], b[3]) === 'MOLI'
 
-export async function moliImport(buf: ArrayBuffer, progress: (p: string) => void): Promise<[string, number][]> {
+export async function moliImport(buf: ArrayBuffer, progress: (p: string, pct: number) => void): Promise<[string, number][]> {
   const bytes = new Uint8Array(buf)
   if (!isMoli(bytes)) throw new Error('هذا الملف ليس نسخة احتياطية صالحة')
   const dataLen = new DataView(buf).getUint32(12, true)
   let gs = -1
   for (let i = 16; i < bytes.length - 3; i++) if (bytes[i] === 0x1f && bytes[i + 1] === 0x8b && bytes[i + 2] === 0x08) { gs = i; break }
   if (gs < 0) throw new Error('بنية الملف غير مدعومة')
-  progress('فك الضغط')
+  progress('فك الضغط', 5)
   const raw = await new Response(new Blob([bytes.subarray(gs, gs + dataLen > gs && gs + dataLen <= bytes.length ? gs + dataLen : bytes.length)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-  progress('قراءة البيانات')
+  progress('قراءة الملف', 15)
   const SQL = await initSqlJs({ locateFile: () => wasmUrl })
   const sdb = new SQL.Database(new Uint8Array(raw))
   const rows = (t: string): Row[] => {
@@ -42,13 +42,24 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string) => void
     } catch { return [] }
   }
   try {
+    let total = 1, done = 0, cur = ''
     const now = Date.now()
+    const progress0 = progress; progress = (l: string, p: number) => { cur = l || cur; progress0(cur, p) }
     const base = { updatedAt: now, dirty: true, pushed: false, attempts: 0 }
     const D = db(), out: [string, number][] = []
-    const save = async (t: string, list: any[]) => { for (let i = 0; i < list.length; i += 500) await D.tbl(t as any).bulkPut(list.slice(i, i + 500)); }
+    // rows written so far out of all rows, so the bar moves smoothly from 20% to 99%
+    
+    const save = async (t: string, list: any[]) => {
+      for (let i = 0; i < list.length; i += 500) {
+        await D.tbl(t as any).bulkPut(list.slice(i, i + 500)); done += Math.min(500, list.length - i)
+        progress(cur, 20 + Math.round(79 * Math.min(done, total) / total))
+        await new Promise(r => setTimeout(r, 0))   // let the screen redraw
+      }
+    }
 
-    progress('الاشتراكات والبوردات')
     const subscriptions = rows('Subscription')
+    total = ['Subscription', 'Board', 'Phase', 'Rate', 'Subscriber', 'Invoice', 'Expense', 'WalletTransaction'].reduce((n, t) => n + rows(t).length, 0) || 1
+    progress('الاشتراكات والبوردات', 20)
     await save('sub_types', subscriptions.map(o => ({ id: uid(o.id), name: str(o.name) ?? 'اشتراك', ampPrice: 0, deletedAt: null, ...base })))
     out.push(['الاشتراكات', subscriptions.length])
     const boards = rows('Board').sort((a, b) => num(a.orderIndex) - num(b.orderIndex))
@@ -62,7 +73,7 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string) => void
     out.push(['التسعيرات', rates.length])
     const rateById = new Map(rates.map(r => [r.id, r]))
 
-    progress('المشتركون')
+    progress('المشتركون', 20)
     const subs = rows('Subscriber'), subById = new Map<string, any>(), subRows: any[] = []
     for (const o of subs) {
       const extra: string[] = []
@@ -77,7 +88,7 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string) => void
     }
     await save('subscribers', subRows); out.push(['المشتركون', subs.length])
 
-    progress('التسديدات')
+    progress('التسديدات', 20)
     const invoices = rows('Invoice'), pays: any[] = []
     for (const o of invoices) {
       const sub = subById.get(o.subscriberId); if (!sub) continue
@@ -88,7 +99,7 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string) => void
     }
     await save('payments', pays); out.push(['التسديدات', invoices.length])
 
-    progress('المستحقات')
+    progress('المستحقات', 20)
     const debts: any[] = []
     for (const d of rows('RateDue')) {
       if (num(d.isCanceled)) continue
@@ -102,7 +113,7 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string) => void
     }
     await save('manual_debts', debts); if (debts.length) out.push(['ديون إضافية', debts.length])
 
-    progress('المصاريف والمحفظة')
+    progress('المصاريف والمحفظة', 20)
     const exps = rows('Expense')
     await save('resources', exps.map(o => {
       const t = String(o.type ?? '').toUpperCase()

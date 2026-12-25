@@ -48,7 +48,7 @@ const q = (x: string) => '"' + x.replace(/"/g, '""') + '"'
 
 export function RestorePage({ onBack }: { onBack: () => void }) {
   const { book: b } = useApp()
-  const [info, setInfo] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [result, setResult] = useState<[string, number][] | null>(null)
+  const [info, setInfo] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [pct, setPct] = useState(0), [result, setResult] = useState<[string, number][] | null>(null)
   const kinds: Record<string, string> = { fuel: 'كاز', maintenance: 'صيانة', expense: 'مصروفات', salary: 'رواتب', other: 'أخرى' }
   const csv = (k: string) => {
     let s = '\uFEFF'
@@ -71,17 +71,19 @@ export function RestorePage({ onBack }: { onBack: () => void }) {
         {box('📥', 'استعادة نسخة احتياطية', 'اختر ملف نسخة من هذا البرنامج وسيُضاف كل ما فيه دفعة واحدة. بياناتك الحالية لا تُحذف، وإعادة استعادة نفس الملف لا تكرّر شيئاً.',
           <Btn kind="round" full busy={busy} onClick={async () => {
             const f = await pickFile('*/*'); if (!f) return
-            setBusy(true); setErr(''); setInfo(''); setResult(null)
+            setBusy(true); setErr(''); setInfo(''); setResult(null); setPct(0)
             try {
               const buf = await f.arrayBuffer()
-              if (isMoli(new Uint8Array(buf))) { setResult(await moliImport(buf, setInfo)); setInfo(''); ActLog.add('استعادة نسخة احتياطية') }
+              if (isMoli(new Uint8Array(buf))) { setPct(1); setResult(await moliImport(buf, (l, p) => { setInfo(l); setPct(p) })); setInfo(''); ActLog.add('استعادة نسخة احتياطية') }
               else { const j = JSON.parse(new TextDecoder().decode(buf)); if (j.app !== 'GeneratorPlus') throw new Error(); setResult(await restoreOwn(j)); ActLog.add('استعادة نسخة احتياطية') }
             } catch (e: any) { setInfo(''); setErr(/^[\u0600-\u06FF]/.test(e?.message ?? '') ? e.message : 'تعذّرت قراءة الملف: ' + (e?.message ?? 'خطأ غير معروف')) }
-            setBusy(false)
+            setBusy(false); setPct(0)
           }}>اختيار ملف النسخة</Btn>)}
         {box('📤', 'تصدير إلى ملف جدول', 'ملف يفتح في إكسل: قائمة المشتركين أو المصروفات.',
           <div className="row gap8"><Btn kind="out round" style={{ flex: 1 }} onClick={() => csv('subs')}>المشتركون</Btn><Btn kind="out round" style={{ flex: 1 }} onClick={() => csv('res')}>المصروفات</Btn></div>)}
-        {info && <b>✅ {info}</b>}{err && <b className="err">{err}</b>}
+        {busy && pct > 0 && <Card style={{ borderRadius: 22, padding: 18 }}><div className="col gap8"><div className="row"><b className="w1">{info || 'جاري الاستعادة'}</b><b>{pct}%</b></div>
+          <div style={{ height: 12, borderRadius: 6, background: 'color-mix(in srgb, var(--primary) 20%, transparent)', overflow: 'hidden' }}><div style={{ height: '100%', width: pct + '%', background: 'var(--primary)', transition: 'width .2s' }} /></div></div></Card>}
+        {!busy && info && <b>✅ {info}</b>}{err && <b className="err">{err}</b>}
         {result && <Card style={{ borderRadius: 22, padding: 18, background: 'color-mix(in srgb, var(--primary) 16%, transparent)' }}><div className="col gap6"><b style={{ fontSize: '1.125rem' }}>✅ تمت الاستعادة</b>
           {result.map(([k, v]) => <div key={k} className="row"><span className="w1">{k}</span><b>{v}</b></div>)}<Btn kind="text" onClick={() => setResult(null)}>إخفاء</Btn></div></Card>}
       </div></div>)
