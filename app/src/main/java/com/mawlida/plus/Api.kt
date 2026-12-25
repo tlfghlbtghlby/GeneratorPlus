@@ -267,6 +267,13 @@ class Api(private val appCtx: Context) {
         call("PATCH", rest("$table?owner_id=eq.$userId&deleted_at=is.null"), f.toString(), prefer = "return=minimal")
     }
 
+    /** Erases rows for good on the server (only the owner may). Throws if the server refuses. */
+    suspend fun deleteRows(table: String, col: String, ids: List<String>) {
+        ids.chunked(80).forEach { part ->
+            call("DELETE", rest("$table?owner_id=eq.$userId&$col=in.(${part.joinToString(",")})"), null, prefer = "return=minimal")
+        }
+    }
+
     suspend fun patchRow(table: String, id: String, fields: JSONObject) {
         call("PATCH", rest("$table?id=eq.$id"), fields.toString(), prefer = "return=minimal")
     }

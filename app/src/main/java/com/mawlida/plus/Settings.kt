@@ -178,7 +178,7 @@ fun SettingsTab(
 
     if (genSheet) GeneratorNameSheet { genSheet = false }
     when (dlg) {
-        "bin" -> RecycleDialog(book, dao, scope) { dlg = "" }
+        "bin" -> RecycleDialog(book, dao, scope, api, sync) { dlg = "" }
         "pass" -> ChangePasswordDialog(api) { dlg = "" }
         "theme" -> AlertDialog(onDismissRequest = { dlg = "" }, title = { Text("المظهر") },
             text = {

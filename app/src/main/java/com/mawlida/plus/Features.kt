@@ -792,8 +792,10 @@ fun RecycleButton(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
     if (open) RecycleDialog(b, dao, scope) { open = false }
 }
 
+private class BinRow(val table: String, val id: String, val title: String, val sub: String, val restore: suspend () -> Unit)
+
 @Composable
-fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, onClose: () -> Unit) {
+fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, api: Api? = null, sync: SyncEngine? = null, onClose: () -> Unit) {
     val subs by dao.deletedSubscribers().collectAsState(initial = emptyList())
     val pays by dao.deletedPayments().collectAsState(initial = emptyList())
     val res by dao.deletedResources().collectAsState(initial = emptyList())
@@ -804,35 +806,78 @@ fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
     val types by dao.deletedTypes().collectAsState(initial = emptyList())
     val amps by dao.deletedAmps().collectAsState(initial = emptyList())
     val names = b.subs.associate { it.id to it.name } + subs.associate { it.id to it.name }
-    val rows = buildList<Triple<String, String, suspend () -> Unit>> {
-        subs.forEach { x -> add(Triple("مشترك: ${x.name}", "", { dao.restoreSubscriber(x.id, System.currentTimeMillis()) })) }
-        pays.forEach { x -> add(Triple("دفعة ${money(x.amount)}", names[x.subscriberId] ?: "", { dao.restorePayment(x.id, System.currentTimeMillis()) })) }
-        res.forEach { x -> add(Triple("مصروف ${kindLabel(x.kind)} ${money(x.amount)}", x.note, { dao.restoreResource(x.id, System.currentTimeMillis()) })) }
-        wal.forEach { x -> add(Triple((if (x.kind == "deposit") "إيداع " else "سحب ") + money(x.amount), x.note, { dao.restoreWallet(x.id, System.currentTimeMillis()) })) }
-        boards.forEach { x -> add(Triple("بورد: ${x.name}", "يُسترجع مع فيزاته، وتُعاد نسبة المشتركين إليه يدوياً", { val t = System.currentTimeMillis(); dao.restoreBoard(x.id, t); x.deletedAt?.let { da -> dao.restoreFusesOf(x.id, da, t) } })) }
-        fuses.forEach { x -> add(Triple("فيز: ${x.name}", "", { dao.restoreFuse(x.id, System.currentTimeMillis()) })) }
-        debts.forEach { x -> add(Triple("دين ${money(x.amount)}", (names[x.subscriberId] ?: "") + (if (x.note.isNotBlank()) " • ${x.note}" else ""), { dao.restoreDebt(x.id, System.currentTimeMillis()) })) }
-        types.forEach { x -> add(Triple("اشتراك: ${x.name}", "", { dao.restoreType(x.id, System.currentTimeMillis()) })) }
-        amps.forEach { x -> add(Triple("تسعيرة ${money(x.price)}", x.month, { dao.restoreAmp(x.id, System.currentTimeMillis()) })) }
+    val rows = buildList<BinRow> {
+        subs.forEach { x -> add(BinRow("subscribers", x.id, "مشترك: ${x.name}", "") { dao.restoreSubscriber(x.id, System.currentTimeMillis()) }) }
+        pays.forEach { x -> add(BinRow("payments", x.id, "دفعة ${money(x.amount)}", names[x.subscriberId] ?: "") { dao.restorePayment(x.id, System.currentTimeMillis()) }) }
+        res.forEach { x -> add(BinRow("resources", x.id, "مصروف ${kindLabel(x.kind)} ${money(x.amount)}", x.note) { dao.restoreResource(x.id, System.currentTimeMillis()) }) }
+        wal.forEach { x -> add(BinRow("wallet_entries", x.id, (if (x.kind == "deposit") "إيداع " else "سحب ") + money(x.amount), x.note) { dao.restoreWallet(x.id, System.currentTimeMillis()) }) }
+        boards.forEach { x -> add(BinRow("boards", x.id, "بورد: ${x.name}", "يُسترجع مع فيزاته، وتُعاد نسبة المشتركين إليه يدوياً") { val t = System.currentTimeMillis(); dao.restoreBoard(x.id, t); x.deletedAt?.let { da -> dao.restoreFusesOf(x.id, da, t) } }) }
+        fuses.forEach { x -> add(BinRow("fuses", x.id, "فيز: ${x.name}", "") { dao.restoreFuse(x.id, System.currentTimeMillis()) }) }
+        debts.forEach { x -> add(BinRow("manual_debts", x.id, "دين ${money(x.amount)}", (names[x.subscriberId] ?: "") + (if (x.note.isNotBlank()) " • ${x.note}" else "")) { dao.restoreDebt(x.id, System.currentTimeMillis()) }) }
+        types.forEach { x -> add(BinRow("sub_types", x.id, "اشتراك: ${x.name}", "") { dao.restoreType(x.id, System.currentTimeMillis()) }) }
+        amps.forEach { x -> add(BinRow("amp_prices", x.id, "تسعيرة ${money(x.price)}", x.month) { dao.restoreAmp(x.id, System.currentTimeMillis()) }) }
     }
-    AlertDialog(scroll = false, 
-        onDismissRequest = onClose,
+    val owner = !Me.accountant && api != null && sync != null   // only the owner (manager) may erase for good
+    var sel by remember { mutableStateOf(setOf<String>()) }
+    var ask by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf("") }
+    fun key(r: BinRow) = r.table + ":" + r.id
+    val chosen = rows.filter { key(it) in sel }
+    val allOn = rows.isNotEmpty() && chosen.size == rows.size
+    AlertDialog(scroll = false,
+        onDismissRequest = { if (!busy) onClose() },
         title = { Text("سلة المحذوفات") },
         text = {
-            if (rows.isEmpty()) Text("السلة فارغة")
-            else Column { Text("تُحذف العناصر نهائياً بعد 15 يوماً من حذفها.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(rows) { (title, sub, restore) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            if (sub.isNotBlank()) Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (ask) Column {
+                Text("سيتم حذف ${chosen.size} عنصر نهائياً من هذا الهاتف ومن كل الأجهزة، ولا يمكن استرجاعها أبداً." +
+                    (if (chosen.any { it.table == "subscribers" }) " حذف مشترك نهائياً يحذف كل دفعاته وديونه معه." else ""), fontWeight = FontWeight.Bold)
+                if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            }
+            else if (rows.isEmpty()) Text("السلة فارغة")
+            else Column {
+                Text("تُحذف العناصر نهائياً بعد 15 يوماً من حذفها." + if (owner) " ويمكنك حذفها الآن نهائياً بتحديدها." else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (owner) Row(Modifier.fillMaxWidth().clickable { sel = if (allOn) emptySet() else rows.map { key(it) }.toSet() }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(allOn, { sel = if (it) rows.map { r -> key(r) }.toSet() else emptySet() }); Text(if (allOn) "إلغاء تحديد الكل" else "تحديد الكل (${rows.size})", fontWeight = FontWeight.Bold)
+                }
+                LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(rows) { r ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (owner) Checkbox(key(r) in sel, { sel = if (it) sel + key(r) else sel - key(r) })
+                            Column(Modifier.weight(1f)) {
+                                Text(r.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                if (r.sub.isNotBlank()) Text(r.sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton({ scope.launch { r.restore() } }) { Text("استعادة") }
                         }
-                        TextButton({ scope.launch { restore() } }) { Text("استعادة") }
                     }
                 }
-            } }
+            }
         },
-        confirmButton = { TextButton(onClose) { Text("إغلاق") } }
+        dismissButton = {
+            if (ask) TextButton({ ask = false; msg = "" }, enabled = !busy) { Text("رجوع") }
+            else if (owner && chosen.isNotEmpty()) TextButton({ ask = true }) { Text("حذف المحدد نهائياً (${chosen.size})", color = MaterialTheme.colorScheme.error) }
+        },
+        confirmButton = {
+            if (ask) TextButton({
+                busy = true; msg = ""
+                scope.launch {
+                    try {
+                        sync!!.stop(); kotlinx.coroutines.delay(400)
+                        val by = chosen.groupBy({ it.table }, { it.id })
+                        val subIds = by["subscribers"] ?: emptyList()
+                        by.forEach { (t, ids) -> api!!.deleteRows(t, "id", ids) }
+                        if (subIds.isNotEmpty()) { api!!.deleteRows("payments", "subscriber_id", subIds); api.deleteRows("manual_debts", "subscriber_id", subIds) }
+                        by.forEach { (t, ids) -> sync.dropLocal(t, "id", ids) }
+                        if (subIds.isNotEmpty()) { sync.dropLocal("payments", "subscriberId", subIds); sync.dropLocal("manual_debts", "subscriberId", subIds) }
+                        sel = emptySet(); ask = false
+                    } catch (e: Exception) { msg = (e.message ?: "تعذر الحذف النهائي من السيرفر") }
+                    busy = false
+                    sync!!.run(force = true)
+                }
+            }, enabled = !busy) { Text(if (busy) "جاري الحذف…" else "حذف نهائي (${chosen.size})", color = MaterialTheme.colorScheme.error) }
+            else TextButton(onClose) { Text("إغلاق") }
+        }
     )
 }
 

@@ -98,6 +98,14 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         } catch (e: Exception) { false }
     }
 
+    /** Removes rows from this phone for good (after the server erased them). */
+    fun dropLocal(table: String, col: String, ids: List<String>) {
+        if (db == null || ids.isEmpty()) return
+        val w = db.openHelper.writableDatabase
+        ids.chunked(300).forEach { part -> w.execSQL("DELETE FROM $table WHERE $col IN (${part.joinToString(",") { "?" }})", part.toTypedArray<Any>()) }
+        db.invalidationTracker.refreshVersionsAsync()
+    }
+
     @Volatile private var cancelled = false
     @Volatile private var paused = false
     private class Stopped : Exception()
