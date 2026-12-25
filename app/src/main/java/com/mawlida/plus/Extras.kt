@@ -387,7 +387,7 @@ fun rasterBytes(bmp: android.graphics.Bitmap): ByteArray {
     val px = IntArray(w)
     var y = 0
     while (y < bmp.height) {
-        val band = minOf(64, bmp.height - y)
+        val band = minOf(24, bmp.height - y)   // small bands: wide (80mm) printers have a small input buffer
         out.write(byteArrayOf(0x1D, 0x76, 0x30, 0, (wb and 0xFF).toByte(), (wb shr 8).toByte(), (band and 0xFF).toByte(), (band shr 8).toByte()))
         for (r in 0 until band) {
             bmp.getPixels(px, 0, w, 0, y + r, w, 1)
@@ -415,14 +415,24 @@ suspend fun printText(ctx: Context, text: String, qr: String? = null): String = 
         val dev = BluetoothAdapter.getDefaultAdapter()?.getRemoteDevice(addr) ?: return@withContext "البلوتوث غير متاح"
         val sock = dev.createRfcommSocketToServiceRecord(UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
         sock.connect()
+        Thread.sleep(400)   // let the printer settle after connecting, otherwise the first lines (the header) come out scrambled
         sock.outputStream.use { o ->
-            o.write(byteArrayOf(0x1B, 0x40))
-            o.write(byteArrayOf(0x1B, 0x61, 1))
-            o.write(rasterBytes(bmp))
-            o.write(byteArrayOf(0x1B, 0x64, 6))
-            o.flush()
+            o.write(byteArrayOf(0x1B, 0x40)); o.flush()
+            Thread.sleep(150)
+            o.write(byteArrayOf(0x1B, 0x61, 1)); o.flush()
+            // the picture goes out in small pieces with short pauses so a wide printer's buffer never overflows
+            val data = rasterBytes(bmp)
+            val piece = if (bmp.width >= 560) 1024 else 2048
+            var off = 0
+            while (off < data.size) {
+                val n = minOf(piece, data.size - off)
+                o.write(data, off, n); o.flush()
+                off += n
+                Thread.sleep(if (bmp.width >= 560) 25 else 10)
+            }
+            o.write(byteArrayOf(0x1B, 0x64, 6)); o.flush()
         }
-        Thread.sleep(500)
+        Thread.sleep(800)
         sock.close()
         "تمت الطباعة"
     } catch (e: Exception) { "تعذرت الطباعة، تأكد من تشغيل الطابعة وإقرانها" }
