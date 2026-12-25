@@ -6,6 +6,7 @@ import { SubscriberE } from '../lib/types'
 import { Btn, Card, PageTop } from './kit'
 import { downloadFile, pickFile } from './common'
 import { useApp } from './ctx'
+import { isMoli, moliImport } from '../lib/moli'
 
 export function backupJson(b: Book): string {
   return JSON.stringify({
@@ -71,7 +72,11 @@ export function RestorePage({ onBack }: { onBack: () => void }) {
           <Btn kind="round" full busy={busy} onClick={async () => {
             const f = await pickFile('*/*'); if (!f) return
             setBusy(true); setErr(''); setInfo(''); setResult(null)
-            try { const j = JSON.parse(await f.text()); if (j.app !== 'GeneratorPlus') throw new Error(); setResult(await restoreOwn(j)); ActLog.add('استعادة نسخة احتياطية') } catch { setErr('هذا الملف ليس نسخة احتياطية صالحة') }
+            try {
+              const buf = await f.arrayBuffer()
+              if (isMoli(new Uint8Array(buf))) { setResult(await moliImport(buf, setInfo)); setInfo(''); ActLog.add('استعادة نسخة احتياطية') }
+              else { const j = JSON.parse(new TextDecoder().decode(buf)); if (j.app !== 'GeneratorPlus') throw new Error(); setResult(await restoreOwn(j)); ActLog.add('استعادة نسخة احتياطية') }
+            } catch (e: any) { setInfo(''); setErr(e?.message && e.message.startsWith('هذا') || e?.message?.startsWith('بنية') ? e.message : 'هذا الملف ليس نسخة احتياطية صالحة') }
             setBusy(false)
           }}>اختيار ملف النسخة</Btn>)}
         {box('📤', 'تصدير إلى ملف جدول', 'ملف يفتح في إكسل: قائمة المشتركين أو المصروفات.',

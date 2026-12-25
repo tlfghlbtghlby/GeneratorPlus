@@ -1,0 +1,123 @@
+import initSqlJs from 'sql.js'
+import wasmUrl from 'sql.js/dist/sql-wasm-browser.wasm?url'
+import { md5 } from 'js-md5'
+import { db } from './db'
+import { monthKeyOf } from './util'
+
+/** Same ids as the Android app makes (a name-based UUID), so the same backup restored on two devices never doubles. */
+function uid(s: string | null | undefined): string {
+  const h = new Uint8Array(md5.arrayBuffer('moalida:' + s))
+  h[6] = (h[6] & 0x0f) | 0x30; h[8] = (h[8] & 0x3f) | 0x80
+  const x = Array.from(h, b => b.toString(16).padStart(2, '0')).join('')
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`
+}
+/** The backup writes UTC times such as "2024-12-21 10:16:53.755". */
+function ts(s: any, fallback: number): number {
+  if (typeof s !== 'string') return fallback
+  const t = Date.parse(s.trim().slice(0, 19).replace(' ', 'T') + 'Z')
+  return Number.isNaN(t) ? fallback : t
+}
+type Row = Record<string, any>
+const str = (v: any): string | null => (typeof v === 'string' && v.trim() ? v : null)
+const num = (v: any) => (typeof v === 'number' ? v : 0)
+
+export const isMoli = (b: Uint8Array) => b.length > 100 && String.fromCharCode(b[0], b[1], b[2], b[3]) === 'MOLI'
+
+export async function moliImport(buf: ArrayBuffer, progress: (p: string) => void): Promise<[string, number][]> {
+  const bytes = new Uint8Array(buf)
+  if (!isMoli(bytes)) throw new Error('هذا الملف ليس نسخة احتياطية صالحة')
+  let gs = -1
+  for (let i = 16; i < bytes.length - 3; i++) if (bytes[i] === 0x1f && bytes[i + 1] === 0x8b && bytes[i + 2] === 0x08) { gs = i; break }
+  if (gs < 0) throw new Error('بنية الملف غير مدعومة')
+  progress('فك الضغط')
+  const raw = await new Response(new Blob([bytes.subarray(gs)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  progress('قراءة البيانات')
+  const SQL = await initSqlJs({ locateFile: () => wasmUrl })
+  const sdb = new SQL.Database(new Uint8Array(raw))
+  const rows = (t: string): Row[] => {
+    try {
+      const r = sdb.exec(`SELECT * FROM "${t}"`)[0]; if (!r) return []
+      return r.values.map(v => Object.fromEntries(r.columns.map((c, i) => [c, v[i]])))
+    } catch { return [] }
+  }
+  try {
+    const now = Date.now()
+    const base = { updatedAt: now, dirty: true, pushed: false, attempts: 0 }
+    const D = db(), out: [string, number][] = []
+    const save = async (t: string, list: any[]) => { for (let i = 0; i < list.length; i += 500) await D.tbl(t as any).bulkPut(list.slice(i, i + 500)); }
+
+    progress('الاشتراكات والبوردات')
+    const subscriptions = rows('Subscription')
+    await save('sub_types', subscriptions.map(o => ({ id: uid(o.id), name: str(o.name) ?? 'اشتراك', ampPrice: 0, deletedAt: null, ...base })))
+    out.push(['الاشتراكات', subscriptions.length])
+    const boards = rows('Board').sort((a, b) => num(a.orderIndex) - num(b.orderIndex))
+    await save('boards', boards.map(o => ({ id: uid(o.id), name: str(o.name) ?? 'بورد', deletedAt: null, ...base })))
+    out.push(['البوردات', boards.length])
+    const phases = rows('Phase')
+    await save('fuses', phases.map(o => ({ id: uid(o.id), boardId: uid(o.boardId), name: str(o.name) ?? 'فيز', deletedAt: null, ...base })))
+    out.push(['الفيزات', phases.length])
+    const rates = rows('Rate')
+    await save('amp_prices', rates.map(o => ({ id: uid(o.id), typeId: uid(o.subscriptionId), month: String(o.date ?? '').slice(0, 10), price: num(o.amperCost), deletedAt: null, ...base })))
+    out.push(['التسعيرات', rates.length])
+    const rateById = new Map(rates.map(r => [r.id, r]))
+
+    progress('المشتركون')
+    const subs = rows('Subscriber'), subById = new Map<string, any>(), subRows: any[] = []
+    for (const o of subs) {
+      const extra: string[] = []
+      if (str(o.notes)) extra.push(o.notes)
+      if (num(o.amperDiscount) > 0) extra.push(`خصم ${num(o.amperDiscount)} أمبير`)
+      const inactive = !num(o.isActive)
+      if (inactive) extra.push('غير مفعل')
+      const e = { id: uid(o.id), serial: num(o.index), name: str(o.name) ?? 'مشترك', phone: str(o.phoneNumber) ?? '', amps: num(o.amperCount), typeId: uid(o.subscriptionId),
+        note: extra.join(' | '), createdAt: ts(o.createdAt, now), updatedAt: now, deletedAt: inactive ? now : null, dirty: true, pushed: false, attempts: 0, token: '',
+        boardId: str(o.boardId) ? uid(o.boardId) : '', fuseId: str(o.phaseId) ? uid(o.phaseId) : '', fixedAmount: num(o.fixedDueAmount), giftAmps: 0, isFree: !!num(o.isFree), houseNumber: str(o.houseNumber) ?? '' }
+      subById.set(o.id, e); subRows.push(e)
+    }
+    await save('subscribers', subRows); out.push(['المشتركون', subs.length])
+
+    progress('التسديدات')
+    const invoices = rows('Invoice'), pays: any[] = []
+    for (const o of invoices) {
+      const sub = subById.get(o.subscriberId); if (!sub) continue
+      const method = str(o.paymentMethod) ?? 'CASH'
+      const created = ts(o.createdAt, now)
+      pays.push({ id: uid(o.id), subscriberId: sub.id, amount: num(o.amount), month: String(o.rateDate ?? '').slice(0, 7) || monthKeyOf(created),
+        note: (`وصل ${str(o.number) ?? ''}` + (method !== 'CASH' ? ` (${method})` : '')).trim(), createdAt: created, createdBy: '', ...base, deletedAt: num(o.isCanceled) ? ts(o.canceledAt, now) : null })
+    }
+    await save('payments', pays); out.push(['التسديدات', invoices.length])
+
+    progress('المستحقات')
+    const debts: any[] = []
+    for (const d of rows('RateDue')) {
+      if (num(d.isCanceled)) continue
+      const sub = subById.get(d.subscriberId); if (!sub || sub.fixedAmount > 0 || sub.isFree) continue
+      const rate = rateById.get(d.rateId)
+      const since = new Date(sub.createdAt).toISOString().slice(0, 10)
+      const rateDate = rate ? String(rate.date ?? '').slice(0, 10) : null
+      const derived = rate && rateDate && rateDate >= since ? sub.amps * num(rate.amperCost) : 0
+      const extra = num(d.amount) - derived
+      if (extra > 0) debts.push({ id: uid('due:' + d.id), subscriberId: sub.id, amount: extra, date: rateDate ?? (String(d.createdAt ?? '').slice(0, 10) || since), note: str(d.description) ?? 'مستحق مستورد', deletedAt: null, ...base })
+    }
+    await save('manual_debts', debts); if (debts.length) out.push(['ديون إضافية', debts.length])
+
+    progress('المصاريف والمحفظة')
+    const exps = rows('Expense')
+    await save('resources', exps.map(o => {
+      const t = String(o.type ?? '').toUpperCase()
+      const kind = /FUEL|GAS|DIESEL/.test(t) ? 'fuel' : /MAINT|REPAIR/.test(t) ? 'maintenance' : /SALAR|WAGE/.test(t) ? 'salary' : t.includes('EXPENSE') ? 'expense' : 'other'
+      const created = ts(o.createdAt, now), q = num(o.quantity) > 0 ? ` (الكمية ${num(o.quantity)})` : ''
+      return { id: uid(o.id), kind, amount: num(o.cost), month: monthKeyOf(created), note: ((str(o.description) ?? str(o.type) ?? '') + q).trim(), createdAt: created, deletedAt: null, ...base }
+    }))
+    out.push(['المصاريف', exps.length])
+    // the wallet is what has not been settled yet
+    const wal = rows('WalletTransaction').filter(o => !num(o.isCanceled) && !num(o.isReversed) && !num(o.isSettled))
+    await save('wallet_entries', wal.map(o => {
+      const t = String(o.type ?? '').toUpperCase()
+      return { id: uid(o.id), kind: /WITHDRAW|EXPENSE|SETTLE/.test(t) ? 'withdraw' : 'deposit', amount: num(o.amount), note: str(o.description) ?? (t.includes('INVOICE') ? 'تسديد فاتورة' : String(o.type ?? '')),
+        createdAt: ts(o.createdAt, now), type: '', withAcc: '', deletedAt: null, ...base }
+    }))
+    out.push(['حركات المحفظة', wal.length])
+    return out
+  } finally { sdb.close() }
+}
