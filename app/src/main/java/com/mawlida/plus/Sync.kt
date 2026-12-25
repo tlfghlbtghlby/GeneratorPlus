@@ -122,6 +122,26 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         db.invalidationTracker.refreshVersionsAsync()
     }
 
+    /** A backup imported again has the same ids as before: rows the server already holds are marked done instead of being uploaded again. */
+    private suspend fun markKnown() {
+        if (db == null) return
+        val w = db.openHelper.writableDatabase
+        for (t in listOf("subscribers", "payments", "manual_debts")) {
+            check()
+            val local = ArrayList<String>()
+            w.query("SELECT id FROM $t WHERE pushed=0").use { c -> while (c.moveToNext()) local.add(c.getString(0)) }
+            if (local.size < 200) continue
+            try {
+                val there = HashSet<String>()
+                var off = 0
+                while (true) { check(); val page = api.listIds(t, off); there.addAll(page); if (page.size < 1000) break; off += 1000 }
+                val known = local.filter { it in there }
+                known.chunked(300).forEach { part -> w.execSQL("UPDATE $t SET pushed=1, dirty=0 WHERE pushed=0 AND id IN (${part.joinToString(",") { "?" }})", part.toTypedArray<Any>()) }
+            } catch (e: ApiException) { if (offline(e)) throw e }
+        }
+        db.invalidationTracker.refreshVersionsAsync()
+    }
+
     /** Removes rows from this phone for good (after the server erased them). */
     fun dropLocal(table: String, col: String, ids: List<String>) {
         if (db == null || ids.isEmpty()) return
@@ -149,6 +169,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             prog("down", 0.0, "جاري استلام البيانات")
             pull()
             settleDeleted()
+            markKnown()
             upTotal = dao.dirtySubs(MAX_TRIES).size + dao.dirtyPays(MAX_TRIES).size + dao.dirtyDebts(MAX_TRIES).size
             if (upTotal > 0) prog("up", 0.0, "جاري رفع البيانات")
             push()

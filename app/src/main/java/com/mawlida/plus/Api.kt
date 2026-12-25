@@ -249,6 +249,12 @@ class Api(private val appCtx: Context) {
         return JSONArray(call("GET", rest("$table?select=*$f&order=updated_at.asc,id.asc&limit=$limit&offset=$offset")))
     }
 
+    /** One page of the ids that exist for this owner (deleted ones included), used to skip uploading what the server already has. */
+    suspend fun listIds(table: String, offset: Int, limit: Int = 1000): List<String> {
+        val a = JSONArray(call("GET", rest("$table?select=id&order=id.asc&limit=$limit&offset=$offset")).ifBlank { "[]" })
+        return (0 until a.length()).map { a.getJSONObject(it).getString("id") }
+    }
+
     /** Creates a row; if it already exists nothing changes (safe to repeat after a lost reply). */
     suspend fun insertRow(table: String, row: JSONObject) {
         call("POST", rest(table), row.toString(), prefer = "resolution=ignore-duplicates,return=minimal")
