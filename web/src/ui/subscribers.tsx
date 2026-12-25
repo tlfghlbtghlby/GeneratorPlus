@@ -94,7 +94,7 @@ export function SubscribersTab({ readOnly, canAdd }: { readOnly: boolean; canAdd
         <div className="scroll">
           {list.length === 0 && <Empty>لا يوجد مشتركون بعد</Empty>}
           {list.map(s => (
-            <div key={s.id} className="row" style={{ borderTop: '.5px solid color-mix(in srgb, var(--outline) 50%, transparent)', textAlign: 'center', cursor: 'pointer', alignItems: 'stretch' }} onClick={() => setOpenId(s.id)}>
+            <div key={s.id} className="row srow" style={{ borderTop: '.5px solid color-mix(in srgb, var(--outline) 50%, transparent)', textAlign: 'center', cursor: 'pointer', alignItems: 'stretch' }} onClick={() => setOpenId(s.id)}>
               <div className="center" style={{ flex: .13, background: PAY_STATES[stateOf[s.id] ?? 'PAID'].color, color: '#fff', fontWeight: 700, fontSize: '.9375rem', padding: '14px 0', display: 'flex' }}>{s.serial}</div>
               <div className="ell" style={{ flex: .47, padding: '14px 4px', ...(isOff(s) ? { color: 'var(--on-surface-variant, #5F6368)' } : {}) }}>{s.name}{isOff(s) && <div style={{ fontSize: '.6875rem', fontWeight: 700 }}>غير مفعل</div>}</div>
               <div style={{ flex: .18, padding: '14px 0' }}>{s.amps}</div>
