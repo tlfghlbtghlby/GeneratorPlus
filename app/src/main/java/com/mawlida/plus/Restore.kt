@@ -39,6 +39,11 @@ const val BACKUP_EXT = "generatorplus"
 class ImportResult(val owner: String, val counts: List<Pair<String, Int>>, val notes: List<String>)
 
 /** Reads a backup file from another program (header + JSON info + gzip'd SQLite database) and merges everything into this app's data. */
+/** Writes rows in chunks (one database transaction per chunk) so a big restore stays fast and the screens do not rebuild after every single row. */
+private suspend fun <T> bulk(list: List<T>, put: suspend (List<T>) -> Unit) {
+    list.chunked(400).forEach { put(it); repeat(it.size) { RestoreJob.tick() } }
+}
+
 object MoliImport {
     private fun uid(s: String?) = UUID.nameUUIDFromBytes(("moalida:" + s).toByteArray()).toString()
 
@@ -96,25 +101,24 @@ object MoliImport {
             val counts = ArrayList<Pair<String, Int>>()
 
             val subscriptions = rows(db, "Subscription")
-            subscriptions.forEach { RestoreJob.tick(); dao.put(SubTypeE(uid(it.s("id")), it.s("name") ?: "اشتراك", 0, now, null, true)) }
+            bulk(subscriptions.map { SubTypeE(uid(it.s("id")), it.s("name") ?: "اشتراك", 0, now, null, true) }) { dao.putTypes(it) }
             counts.add("الاشتراكات" to subscriptions.size)
 
             val boards = rows(db, "Board").sortedBy { it.l("orderIndex") }
-            boards.forEach { RestoreJob.tick(); dao.put(BoardE(uid(it.s("id")), it.s("name") ?: "بورد", now, null, true)) }
+            bulk(boards.map { BoardE(uid(it.s("id")), it.s("name") ?: "بورد", now, null, true) }) { dao.putBoards(it) }
             counts.add("البوردات" to boards.size)
             val phases = rows(db, "Phase")
-            phases.forEach { RestoreJob.tick(); dao.put(FuseE(uid(it.s("id")), uid(it.s("boardId")), it.s("name") ?: "فيز", now, null, true)) }
+            bulk(phases.map { FuseE(uid(it.s("id")), uid(it.s("boardId")), it.s("name") ?: "فيز", now, null, true) }) { dao.putFuses(it) }
             counts.add("الفيزات" to phases.size)
 
             val rates = rows(db, "Rate")
-            rates.forEach {
-                RestoreJob.tick(); dao.put(AmpPriceE(uid(it.s("id")), uid(it.s("subscriptionId")), (it.s("date") ?: "").take(10), it.l("amperCost"), now, null, true))
-            }
+            bulk(rates.map { AmpPriceE(uid(it.s("id")), uid(it.s("subscriptionId")), (it.s("date") ?: "").take(10), it.l("amperCost"), now, null, true) }) { dao.putAmps(it) }
             counts.add("التسعيرات" to rates.size)
             val rateById = rates.associateBy { it.s("id") }
 
             val subs = rows(db, "Subscriber")
             val subById = HashMap<String?, SubscriberE>()
+            val subRows = ArrayList<SubscriberE>()
             subs.forEach {
                 val extra = ArrayList<String>()
                 it.s("notes")?.let { n -> extra.add(n) }
@@ -126,24 +130,28 @@ object MoliImport {
                     boardId = it.s("boardId")?.let { x -> uid(x) } ?: "", fuseId = it.s("phaseId")?.let { x -> uid(x) } ?: "",
                     fixedAmount = it.l("fixedDueAmount"), isFree = it.b("isFree"), houseNumber = it.s("houseNumber") ?: "")
                 subById[it.s("id")] = e
-                RestoreJob.tick(); dao.put(e)
+                subRows.add(e)
             }
+            bulk(subRows) { dao.putSubs(it) }
             counts.add("المشتركون" to subs.size)
 
             // Payments (non-canceled invoices)
             val invoices = rows(db, "Invoice").filter { !it.b("isCanceled") }
+            val payRows = ArrayList<PaymentE>()
             invoices.forEach {
                 val sub = subById[it.s("subscriberId")] ?: return@forEach
                 val method = it.s("paymentMethod") ?: "CASH"
                 val note = "وصل ${it.s("number") ?: ""}" + if (method != "CASH") " ($method)" else ""
                 val created = ts(it.s("createdAt"), now)
-                RestoreJob.tick(); dao.put(PaymentE(uid(it.s("id")), sub.id, it.l("amount"), (it.s("rateDate") ?: "").take(7).ifEmpty { monthKeyOf(created) },
+                payRows.add(PaymentE(uid(it.s("id")), sub.id, it.l("amount"), (it.s("rateDate") ?: "").take(7).ifEmpty { monthKeyOf(created) },
                     note.trim(), created, now, null, true))
             }
+            bulk(payRows) { dao.putPays(it) }
             counts.add("التسديدات" to invoices.size)
 
             // Dues: derived charges come from the pricing; anything beyond that becomes a manual debt
             var extraDebts = 0; var canceledDues = 0
+            val debtRows = ArrayList<DebtE>()
             rows(db, "RateDue").forEach { d ->
                 if (d.b("isCanceled")) { canceledDues++; return@forEach }
                 val sub = subById[d.s("subscriberId")] ?: return@forEach
@@ -155,14 +163,16 @@ object MoliImport {
                 val extra = d.l("amount") - derived
                 if (extra > 0) {
                     val date = rateDate ?: (d.s("createdAt") ?: "").take(10).ifEmpty { since }
-                    RestoreJob.tick(); dao.put(DebtE(uid("due:" + d.s("id")), sub.id, extra, date, d.s("description") ?: "مستحق مستورد", now, null, true))
+                    debtRows.add(DebtE(uid("due:" + d.s("id")), sub.id, extra, date, d.s("description") ?: "مستحق مستورد", now, null, true))
                     extraDebts++
                 }
             }
+            bulk(debtRows) { dao.putDebts(it) }
             if (extraDebts > 0) counts.add("ديون إضافية" to extraDebts)
             if (canceledDues > 0) notes.add("تم تجاهل $canceledDues مستحق ملغي")
 
             val expenses = rows(db, "Expense")
+            val expRows = ArrayList<ResourceE>()
             expenses.forEach {
                 val t = (it.s("type") ?: "").uppercase(Locale.US)
                 val kind = when {
@@ -174,17 +184,20 @@ object MoliImport {
                 }
                 val created = ts(it.s("createdAt"), now)
                 val q = if (it.l("quantity") > 0) " (الكمية ${it.l("quantity")})" else ""
-                RestoreJob.tick(); dao.put(ResourceE(uid(it.s("id")), kind, it.l("cost"), monthKeyOf(created), ((it.s("description") ?: it.s("type") ?: "") + q).trim(), created, now, null, true))
+                expRows.add(ResourceE(uid(it.s("id")), kind, it.l("cost"), monthKeyOf(created), ((it.s("description") ?: it.s("type") ?: "") + q).trim(), created, now, null, true))
             }
+            bulk(expRows) { dao.putRes(it) }
             counts.add("المصاريف" to expenses.size)
 
             val wallet = rows(db, "WalletTransaction").filter { !it.b("isCanceled") && !it.b("isReversed") }
+            val walRows = ArrayList<WalletE>()
             wallet.forEach {
                 val t = (it.s("type") ?: "").uppercase(Locale.US)
                 val kind = if (t.contains("WITHDRAW") || t.contains("EXPENSE") || t.contains("SETTLE")) "withdraw" else "deposit"
                 val note = it.s("description") ?: if (t.contains("INVOICE")) "تسديد فاتورة" else (it.s("type") ?: "")
-                RestoreJob.tick(); dao.put(WalletE(uid(it.s("id")), kind, it.l("amount"), note, ts(it.s("createdAt"), now), now, null, true))
+                walRows.add(WalletE(uid(it.s("id")), kind, it.l("amount"), note, ts(it.s("createdAt"), now), now, null, true))
             }
+            bulk(walRows) { dao.putWallet(it) }
             counts.add("حركات المحفظة" to wallet.size)
 
             val credits = rows(db, "SubscriberCredit").size
@@ -286,8 +299,8 @@ suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
     each("wal") { o -> wal.add(WalletE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.optString("note"), o.optLong("c", now), now, null, true, type = o.optString("type"), withAcc = o.optString("acc"))) }
     each("debts") { o -> debts.add(DebtE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("date"), o.optString("note"), now, null, true)) }
     RestoreJob.begin(types.size + boards.size + fuses.size + subs.size + prices.size + pays.size + res.size + wal.size + debts.size, 10)
-    types.forEach { RestoreJob.tick(); dao.put(it) }; boards.forEach { RestoreJob.tick(); dao.put(it) }; fuses.forEach { RestoreJob.tick(); dao.put(it) }; subs.forEach { RestoreJob.tick(); dao.put(it) }
-    prices.forEach { RestoreJob.tick(); dao.put(it) }; pays.forEach { RestoreJob.tick(); dao.put(it) }; res.forEach { RestoreJob.tick(); dao.put(it) }; wal.forEach { RestoreJob.tick(); dao.put(it) }; debts.forEach { RestoreJob.tick(); dao.put(it) }
+    bulk(types) { dao.putTypes(it) }; bulk(boards) { dao.putBoards(it) }; bulk(fuses) { dao.putFuses(it) }; bulk(subs) { dao.putSubs(it) }
+    bulk(prices) { dao.putAmps(it) }; bulk(pays) { dao.putPays(it) }; bulk(res) { dao.putRes(it) }; bulk(wal) { dao.putWallet(it) }; bulk(debts) { dao.putDebts(it) }
     out.add("الاشتراكات" to types.size); out.add("البوردات" to boards.size); out.add("الفيزات" to fuses.size)
     out.add("المشتركون" to subs.size); out.add("التسعيرات" to prices.size); out.add("التسديدات" to pays.size)
     out.add("المصاريف" to res.size); out.add("حركات المحفظة" to wal.size); out.add("الديون" to debts.size)

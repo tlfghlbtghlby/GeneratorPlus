@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import androidx.room.withTransaction
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -24,7 +26,7 @@ class SyncState(val running: Boolean = false, val lastOk: Long = 0, val error: S
  * background. Changes made elsewhere are fetched by "updated_at" with a small overlap. Rows that keep
  * failing are skipped after a few tries; the "sync now" button gives them another chance.
  */
-class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, private val limited: Boolean = false) {
+class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, private val limited: Boolean = false, private val db: AppDb? = null) {
     private val prefs = ctx.getSharedPreferences("sync_${api.userId}" + if (limited) "_acc" else "", Context.MODE_PRIVATE)
     init {
         // Subscribers got a public link code later: re-read them once so older rows receive it.
@@ -99,6 +101,14 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     /** Offline means stop and wait; any other refusal only counts against that one row. */
     private fun offline(e: ApiException) = e.message?.startsWith("تعذر الاتصال") == true
 
+    private fun subFields(s: SubscriberE) = JSONObject().put("name", s.name).put("phone", s.phone).put("amps", s.amps)
+        .put("serial", s.serial).put("notes", s.note)
+        .put("sub_type_id", if (s.typeId.isEmpty()) JSONObject.NULL else s.typeId)
+        .put("board_id", if (s.boardId.isEmpty()) JSONObject.NULL else s.boardId)
+        .put("fuse_id", if (s.fuseId.isEmpty()) JSONObject.NULL else s.fuseId)
+        .put("fixed_amount", s.fixedAmount).put("gift_amps", s.giftAmps).put("is_free", s.isFree).put("house_number", s.houseNumber)
+        .put("deleted_at", isoOrNull(s.deletedAt))
+
     private suspend fun push() {
         val owner = owner0 ?: return
         for (t in dao.dirtyTypes(MAX_TRIES)) try {
@@ -120,6 +130,21 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
             patchNew("fuses", fz.id, fz.updatedAt, JSONObject().put("name", fz.name).put("board_id", fz.boardId).put("deleted_at", isoOrNull(fz.deletedAt)))
             dao.fusePushed(fz.id); dao.fuseClean(fz.id, fz.updatedAt)
         } catch (e: ApiException) { if (offline(e)) throw e; dao.fuseFail(fz.id) }
+
+        // New rows go up in batches (a restored backup has thousands); anything the batch did not take falls through to the per-row path below.
+        for (chunk in dao.dirtySubs(MAX_TRIES).filter { !it.pushed }.chunked(200)) try {
+            val arr = JSONArray()
+            chunk.forEach { s -> arr.put(JSONObject(subFields(s).toString()).put("id", s.id).put("owner_id", owner).put("edited_at", iso(editMs(s.updatedAt)))) }
+            val ok = api.insertRows("subscribers", arr)
+            chunk.filter { it.id in ok }.forEach { dao.subPushed(it.id); dao.subClean(it.id, it.updatedAt) }
+        } catch (e: ApiException) { if (offline(e)) throw e }
+        for (chunk in dao.dirtyPays(MAX_TRIES).filter { !it.pushed }.chunked(200)) try {
+            val arr = JSONArray()
+            chunk.forEach { p -> arr.put(JSONObject().put("id", p.id).put("owner_id", owner).put("subscriber_id", p.subscriberId).put("amount", p.amount)
+                .put("month", p.month + "-01").put("note", p.note).put("paid_at", iso(p.createdAt)).put("deleted_at", isoOrNull(p.deletedAt))) }
+            val ok = api.insertRows("payments", arr)
+            chunk.filter { it.id in ok }.forEach { dao.payPushed(it.id); dao.payClean(it.id, it.updatedAt) }
+        } catch (e: ApiException) { if (offline(e)) throw e }
 
         for (s in dao.dirtySubs(MAX_TRIES)) try {
             val mutable = JSONObject().put("name", s.name).put("phone", s.phone).put("amps", s.amps)
@@ -192,12 +217,16 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         var newest = cur
         while (true) {
             val page = api.pull(table, since, offset, PAGE)
-            for (i in 0 until page.length()) {
-                val o = page.getJSONObject(i)
-                apply(o)
-                val ts = o.getString("updated_at")
-                if (newest == null || ts > newest) newest = ts
+            // one database transaction per page: the screens refresh once per page instead of once per row
+            val doPage: suspend () -> Unit = {
+                for (i in 0 until page.length()) {
+                    val o = page.getJSONObject(i)
+                    apply(o)
+                    val ts = o.getString("updated_at")
+                    if (newest == null || ts > newest!!) newest = ts
+                }
             }
+            if (db != null) db.withTransaction { doPage() } else doPage()
             if (page.length() < PAGE) break
             offset += PAGE
         }

@@ -254,6 +254,13 @@ class Api(private val appCtx: Context) {
         call("POST", rest(table), row.toString(), prefer = "resolution=ignore-duplicates,return=minimal")
     }
 
+    /** Creates many rows in one request. Returns the ids that were really created (rows already there are left alone and not returned). */
+    suspend fun insertRows(table: String, rows: JSONArray): Set<String> {
+        val r = call("POST", rest(table), rows.toString(), prefer = "resolution=ignore-duplicates,return=representation")
+        val a = JSONArray(r.ifBlank { "[]" })
+        return (0 until a.length()).map { a.getJSONObject(it).getString("id") }.toSet()
+    }
+
     suspend fun patchRow(table: String, id: String, fields: JSONObject) {
         call("PATCH", rest("$table?id=eq.$id"), fields.toString(), prefer = "return=minimal")
     }

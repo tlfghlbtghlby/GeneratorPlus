@@ -98,9 +98,17 @@ class Book(
     val pays: List<PaymentE> = eff.filter { !it.isWaive }
     val waives: List<PaymentE> = eff.filter { it.isWaive }
     private val price = types.associate { it.id to it.ampPrice }
+    // Lookup tables built once per Book, so that big lists (hundreds of subscribers, thousands of payments) stay smooth.
+    private val paysBySub: Map<String, List<PaymentE>> = (pays + waives).groupBy { it.subscriberId }
+    private val paidTotalBySub: Map<String, Long> = paysBySub.mapValues { e -> e.value.sumOf { it.amount } }
+    private val manualBySub: Map<String, List<DebtE>> = manual.groupBy { it.subscriberId }
+    private val pricesByType: Map<String, List<AmpPriceE>> = prices.groupBy { it.typeId }
+    private val chargeCache = java.util.concurrent.ConcurrentHashMap<SubscriberE, List<DebtRow>>()
+    private val priceCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** Price for a month = sum of all pricings added for that month (e.g. 6000 then another 5000); if none, the type's base price. */
-    fun priceAt(typeId: String, m: String): Long =
-        prices.filter { it.typeId == typeId && it.month.startsWith(m) }.takeIf { it.isNotEmpty() }?.sumOf { it.price } ?: (price[typeId] ?: 0L)
+    fun priceAt(typeId: String, m: String): Long = priceCache.getOrPut("$typeId|$m") {
+        (pricesByType[typeId] ?: emptyList()).filter { it.month.startsWith(m) }.takeIf { it.isNotEmpty() }?.sumOf { it.price } ?: (price[typeId] ?: 0L)
+    }
     /** A subscriber with a fixed monthly amount pays it every month regardless of the pricing. */
     fun fixedStart(s: SubscriberE): String {
         val c = java.util.Calendar.getInstance().apply { timeInMillis = s.createdAt }
@@ -108,15 +116,17 @@ class Book(
         return if (c.get(java.util.Calendar.DAY_OF_MONTH) == 1) k else shiftMonth(k, 1)
     }
     fun dueIn(s: SubscriberE, m: String) = if (s.isFree) 0L else if (s.fixedAmount > 0) (if (m >= fixedStart(s)) s.fixedAmount else 0L) else s.amps.toLong() * priceAt(s.typeId, m)
-    fun paidIn(s: SubscriberE, m: String) = (pays + waives).filter { it.subscriberId == s.id && it.month == m }.sumOf { it.amount }
+    fun paidIn(s: SubscriberE, m: String) = (paysBySub[s.id] ?: emptyList()).filter { it.month == m }.sumOf { it.amount }
     /** Every pricing added for the subscriber's type is its own charge (dated), never merged; payments settle the oldest first. */
     private class Ch(val date: String, val amount: Long, val manualId: String? = null, val note: String = "")
-    fun charges(s: SubscriberE): List<DebtRow> {
+    fun charges(s: SubscriberE): List<DebtRow> = chargeCache.getOrPut(s) { computeCharges(s) }
+    private fun computeCharges(s: SubscriberE): List<DebtRow> {
         val start = monthKeyOf(s.createdAt); val end = currentMonth()
         val since = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(s.createdAt))
         fun full(m: String) = if (m.length == 7) "$m-01" else m
         // pricings dated before the subscriber joined are not charged to him automatically; the owner adds a manual debt instead
-        val own = prices.filter { it.typeId == s.typeId && it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) }
+        val typePrices = pricesByType[s.typeId] ?: emptyList()
+        val own = typePrices.filter { it.month.take(7) <= end && (full(it.month) >= since || it.month.take(7) > start) }
         val list = ArrayList<Ch>()
         if (s.isFree) {
             // free subscription: no automatic charges (manual debts still apply)
@@ -129,14 +139,15 @@ class Book(
         val base = price[s.typeId] ?: 0L
         if (base > 0) {
             var m = start; var n = 0
+            val pricedMonths = typePrices.map { it.month.take(7) }.toHashSet()
             while (m <= end && n < 120) {
-                if (prices.none { it.typeId == s.typeId && it.month.startsWith(m) }) list.add(Ch("$m-01", s.amps.toLong() * base))
+                if (m !in pricedMonths) list.add(Ch("$m-01", s.amps.toLong() * base))
                 m = shiftMonth(m, 1); n++
             }
         }
         }
-        manual.filter { it.subscriberId == s.id }.forEach { list.add(Ch(it.date, it.amount, it.id, it.note)) }
-        var rest = (pays + waives).filter { it.subscriberId == s.id }.sumOf { it.amount }
+        (manualBySub[s.id] ?: emptyList()).forEach { list.add(Ch(it.date, it.amount, it.id, it.note)) }
+        var rest = paidTotalBySub[s.id] ?: 0L
         return list.sortedBy { it.date }.map { c ->
             val p = minOf(rest, c.amount); rest -= p
             DebtRow(c.date, c.amount, p, c.amount - p, c.manualId, c.note)
@@ -159,14 +170,14 @@ class Book(
     fun debtTotal(s: SubscriberE) = debts(s).sumOf { it.left }
     /** Money paid beyond everything that was due. */
     fun balanceOf(s: SubscriberE): Long =
-        ((pays + waives).filter { it.subscriberId == s.id }.sumOf { it.amount } - charges(s).sumOf { it.due }).coerceAtLeast(0)
+        ((paidTotalBySub[s.id] ?: 0L) - charges(s).sumOf { it.due }).coerceAtLeast(0)
     val active = subs.filter { monthKeyOf(it.createdAt) <= month }
     fun typeName(s: SubscriberE) = types.firstOrNull { it.id == s.typeId }?.name ?: "—"
     fun due(s: SubscriberE) = dueIn(s, month)
     fun paid(s: SubscriberE) = paidIn(s, month)
     fun left(s: SubscriberE) = (due(s) - paid(s)).coerceAtLeast(0)
     val totalDue get() = active.sumOf { due(it) }
-    val totalPaid get() = pays.filter { it.month == month }.sumOf { it.amount }
+    val totalPaid: Long by lazy { pays.filter { it.month == month }.sumOf { it.amount } }
     val totalLeft get() = active.sumOf { left(it) }
     val totalCredit get() = active.sumOf { (paid(it) - due(it)).coerceAtLeast(0) }
     /** Amps that are charged (paid for), amps given as gifts, and the real total delivered. */
@@ -203,7 +214,7 @@ class Book(
         }
         return out.sortedByDescending { it.time }
     }
-    val walletBalance get() = walletRows("").sumOf { it.signed }
+    val walletBalance: Long by lazy { walletRows("").sumOf { it.signed } }
 }
 
 // ---------- shell with bottom navigation ----------
@@ -274,7 +285,7 @@ fun OwnerShell(
 
     val ops by dao.ops().collectAsState(initial = emptyList())
     val alerts = remember(ops) { if (limited) emptyList() else opsAlerts(ctx, ops) }
-    val sync = remember(db) { SyncEngine(api, dao, ctx, limited) }
+    val sync = remember(db) { SyncEngine(api, dao, ctx, limited, db) }
     val dirty by dao.dirtyCount().collectAsState(initial = 0)
 
     // First sync, then the default subscription types (only if the account truly has none),

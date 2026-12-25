@@ -103,7 +103,9 @@ interface AppDao {
     @Query("SELECT * FROM boards WHERE deletedAt IS NULL ORDER BY name") fun boards(): Flow<List<BoardE>>
     @Query("SELECT * FROM fuses WHERE deletedAt IS NULL ORDER BY name") fun fuses(): Flow<List<FuseE>>
     @Upsert suspend fun put(b: BoardE)
+    @Upsert suspend fun putBoards(l: List<BoardE>)
     @Upsert suspend fun put(f: FuseE)
+    @Upsert suspend fun putFuses(l: List<FuseE>)
     @Query("UPDATE boards SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteBoard(id: String, t: Long)
     @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteFuse(id: String, t: Long)
     @Query("UPDATE fuses SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE boardId=:b AND deletedAt IS NULL") suspend fun deleteFusesOf(b: String, t: Long)
@@ -149,6 +151,7 @@ interface AppDao {
     // ---- manual debts ----
     @Query("SELECT * FROM manual_debts WHERE deletedAt IS NULL") fun manualDebts(): Flow<List<DebtE>>
     @Upsert suspend fun put(a: DebtE)
+    @Upsert suspend fun putDebts(l: List<DebtE>)
     @Query("UPDATE manual_debts SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteDebt(id: String, t: Long)
     @Query("UPDATE manual_debts SET attempts=0 WHERE dirty=1") suspend fun resetDebtAttempts()
     @Query("SELECT * FROM manual_debts WHERE dirty=1 AND attempts<:max") suspend fun dirtyDebts(max: Int): List<DebtE>
@@ -160,6 +163,7 @@ interface AppDao {
     // ---- amp prices per month ----
     @Query("SELECT * FROM amp_prices WHERE deletedAt IS NULL ORDER BY month DESC") fun ampPrices(): Flow<List<AmpPriceE>>
     @Upsert suspend fun put(a: AmpPriceE)
+    @Upsert suspend fun putAmps(l: List<AmpPriceE>)
     @Query("UPDATE amp_prices SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteAmp(id: String, t: Long)
     @Query("UPDATE amp_prices SET attempts=0 WHERE dirty=1") suspend fun resetAmpAttempts()
     @Query("SELECT * FROM amp_prices WHERE dirty=1 AND attempts<:max") suspend fun dirtyAmp(max: Int): List<AmpPriceE>
@@ -173,6 +177,7 @@ interface AppDao {
     @Query("SELECT COUNT(*) FROM sub_types")
     suspend fun typeCount(): Int
     @Upsert suspend fun put(t: SubTypeE)
+    @Upsert suspend fun putTypes(l: List<SubTypeE>)
     @Query("UPDATE sub_types SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id")
     suspend fun deleteType(id: String, t: Long)
 
@@ -181,12 +186,14 @@ interface AppDao {
     @Query("SELECT COALESCE(MAX(serial),0)+1 FROM subscribers")
     suspend fun nextSerial(): Int
     @Upsert suspend fun put(s: SubscriberE)
+    @Upsert suspend fun putSubs(l: List<SubscriberE>)
     @Query("UPDATE subscribers SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id")
     suspend fun deleteSubscriber(id: String, t: Long)
 
     @Query("SELECT * FROM payments WHERE deletedAt IS NULL ORDER BY createdAt DESC")
     fun payments(): Flow<List<PaymentE>>
     @Upsert suspend fun put(p: PaymentE)
+    @Upsert suspend fun putPays(l: List<PaymentE>)
     @Query("UPDATE payments SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id")
     suspend fun deletePayment(id: String, t: Long)
 
@@ -218,6 +225,7 @@ interface AppDao {
     @Query("SELECT * FROM resources WHERE deletedAt IS NULL ORDER BY createdAt DESC") fun resources(): Flow<List<ResourceE>>
     @Query("SELECT * FROM resources WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedResources(): Flow<List<ResourceE>>
     @Upsert suspend fun put(r: ResourceE)
+    @Upsert suspend fun putRes(l: List<ResourceE>)
     @Query("UPDATE resources SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteResource(id: String, t: Long)
     @Query("UPDATE resources SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreResource(id: String, t: Long)
     @Query("UPDATE resources SET attempts=0 WHERE dirty=1") suspend fun resetResAttempts()
@@ -231,6 +239,7 @@ interface AppDao {
     @Query("SELECT * FROM wallet_entries WHERE deletedAt IS NULL ORDER BY createdAt DESC") fun wallet(): Flow<List<WalletE>>
     @Query("SELECT * FROM wallet_entries WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun deletedWallet(): Flow<List<WalletE>>
     @Upsert suspend fun put(w: WalletE)
+    @Upsert suspend fun putWallet(l: List<WalletE>)
     @Query("UPDATE wallet_entries SET deletedAt=:t, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun deleteWallet(id: String, t: Long)
     @Query("UPDATE wallet_entries SET deletedAt=NULL, updatedAt=:t, dirty=1, attempts=0 WHERE id=:id") suspend fun restoreWallet(id: String, t: Long)
     @Query("UPDATE wallet_entries SET attempts=0 WHERE dirty=1") suspend fun resetWalAttempts()
