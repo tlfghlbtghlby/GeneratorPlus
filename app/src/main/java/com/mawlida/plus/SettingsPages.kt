@@ -126,11 +126,11 @@ fun PrinterPage(onBack: () -> Unit, onDesign: () -> Unit, scope: CoroutineScope)
             CheckCard("طباعة الوصل تلقائياً بعد التسديد", autoP) { autoP = it; LocalPrefs.setAutoPrint(ctx, it) }
             Text("إذا أطفأتها يُسجَّل التسديد فقط، ويمكنك بعدها الطباعة أو إرسال الوصل على الوتساب من نافذة الوصل.", fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton({ scope.launch { status = printText(ctx, receiptText(ctx, "مولدة بلس", "اسم تجريبي", "10,000", "تجربة", 1, 5, 1000, 0)) } },
+            OutlinedButton({ scope.launch { status = printText(ctx, receiptText(ctx, "مولدة+", "اسم تجريبي", "10,000", "تجربة", 1, 5, 1000, 0)) } },
                 Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp)) { Text("طباعة تجريبية") }
             OutlinedButton({
                 val w = when (LocalPrefs.paper(ctx)) { "80" -> 576; "48" -> 320; else -> 384 }
-                val t = receiptText(ctx, "مولدة بلس", "اسم تجريبي", "24,000 د.ع", "12/2026", 1, 3, 8000, 0,
+                val t = receiptText(ctx, "مولدة+", "اسم تجريبي", "24,000 د.ع", "12/2026", 1, 3, 8000, 0,
                     boardName = "بورد تجريبي", typeName = "اشتراك افتراضي")
                 preview = renderReceipt(ctx, t, STATEMENT_URL + "00000000-0000-0000-0000-000000000000", w)
             }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp)) { Text("معاينة الوصل") }
@@ -302,7 +302,7 @@ fun FontPage(onBack: () -> Unit) {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("معاينة", fontWeight = FontWeight.Bold)
-                    Text("مولدة بلس - إدارة المشتركين والتسديد بسهولة", fontSize = 18.sp)
+                    Text("مولدة+ - إدارة المشتركين والتسديد بسهولة", fontSize = 18.sp)
                     Text("المبلغ: 1,250,000 د.ع  ·  الأمبير: 12", fontSize = 15.sp)
                 }
             }

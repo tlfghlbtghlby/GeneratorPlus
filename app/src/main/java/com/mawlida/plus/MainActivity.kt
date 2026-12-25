@@ -222,7 +222,7 @@ fun BrandHeader(subtitle: String) {
             .padding(horizontal = 24.dp, vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("مولدة بلس", color = titleColor, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text("مولدة+", color = titleColor, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text(subtitle, color = if (dark) Color(0xFFE6C75A) else Gold, fontSize = 14.sp)
     }
@@ -317,10 +317,10 @@ fun AuthScreen(api: Api, initialMessage: String, onDone: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher), contentDescription = "مولدة بلس",
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher), contentDescription = "مولدة+",
                 modifier = Modifier.size(96.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp)))
             Spacer(Modifier.height(16.dp))
-            Text("مولدة بلس", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
+            Text("مولدة+", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
             Spacer(Modifier.height(4.dp))
             Text(if (acc) "دخول المحاسب" else if (register) "أنشئ حسابك وابدأ تجربتك المجانية" else "أهلاً بعودتك، سجّل دخولك للمتابعة",
                 fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

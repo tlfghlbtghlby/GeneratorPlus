@@ -162,7 +162,7 @@ fun ToolDialogs(dlg: String, setDlg: (String) -> Unit, book: Book, api: Api, dao
                         }
                         OutlinedButton({
                             LocalPrefs.setPaper(ctx, paper); LocalPrefs.setReceiptTitle(ctx, title); LocalPrefs.setReceiptFooter(ctx, foot)
-                            scope.launch { status = printText(ctx, receiptText(ctx, "مولدة بلس", "اسم تجريبي", "10,000", "تجربة")) }
+                            scope.launch { status = printText(ctx, receiptText(ctx, "مولدة+", "اسم تجريبي", "10,000", "تجربة")) }
                         }, Modifier.fillMaxWidth()) { Text("طباعة تجريبية") }
                         if (status.isNotEmpty()) Text(status, fontSize = 13.sp)
                         Text("اقرن الطابعة أولاً من إعدادات بلوتوث الهاتف ثم اخترها هنا.", fontSize = 12.sp,
@@ -196,7 +196,7 @@ fun ToolDialogs(dlg: String, setDlg: (String) -> Unit, book: Book, api: Api, dao
                     j.put("wal", JSONArray(book.wallet.map { JSONObject().put("id", it.id).put("kind", it.kind).put("amount", it.amount)
                         .put("note", it.note).put("c", it.createdAt) }))
                     val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, j.toString())
-                        .putExtra(Intent.EXTRA_SUBJECT, "نسخة مولدة بلس")
+                        .putExtra(Intent.EXTRA_SUBJECT, "نسخة مولدة+")
                     ctx.startActivity(Intent.createChooser(i, "حفظ النسخة").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     ActLog.add(ctx, "إنشاء نسخة احتياطية")
                 }) { Text("إنشاء ومشاركة") } },
@@ -213,7 +213,7 @@ fun ToolDialogs(dlg: String, setDlg: (String) -> Unit, book: Book, api: Api, dao
                     TextButton({ setDlg("") }) { Text("إغلاق") }
                 } })
         }
-        "about" -> AlertDialog(onDismissRequest = { setDlg("") }, title = { Text("مولدة بلس") },
+        "about" -> AlertDialog(onDismissRequest = { setDlg("") }, title = { Text("مولدة+") },
             text = { Text("تطبيق لإدارة المولدة: المشتركون والمستحقات والمصروفات والمحفظة، ويعمل دون إنترنت ويزامن تلقائياً.") },
             confirmButton = { TextButton({ setDlg("") }) { Text("حسناً") } })
     }
@@ -457,7 +457,7 @@ fun receiptText(
     boardName: String = "", typeName: String = ""
 ): String {
     val gen = LocalPrefs.gen(ctx).ifBlank { shop }
-    val sb = StringBuilder("[HEAD]نظام مولدة بلس\n")
+    val sb = StringBuilder("[HEAD]نظام مولدة+\n")
     if (LocalPrefs.rf(ctx, "gen") && gen.isNotBlank()) sb.append("[BOX]$gen\n")
     sb.append("[RECV]$name|$amount\n[ROWS]\n")
     fun row(l: String, v: String) { sb.append(l).append('\t').append(v).append('\n') }
@@ -615,7 +615,7 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
                             Text(if (c == null) "جارٍ التحميل..." else fmt(c), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = MaterialTheme.colorScheme.secondary)
                             if (c != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button({ copyCode(c) }, Modifier.weight(1f)) { Text("نسخ الرمز", fontSize = 13.sp) }
-                                OutlinedButton({ shareText(ctx, "رمز دخولك كمحاسب في تطبيق مولدة بلس: ${fmt(c)}\nافتح التطبيق، اختر «لدي رمز محاسب»، واكتب الرمز فقط. لا تشاركه مع أحد.") },
+                                OutlinedButton({ shareText(ctx, "رمز دخولك كمحاسب في تطبيق مولدة+: ${fmt(c)}\nافتح التطبيق، اختر «لدي رمز محاسب»، واكتب الرمز فقط. لا تشاركه مع أحد.") },
                                     Modifier.weight(1f)) { Text("مشاركة", fontSize = 13.sp) }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -663,7 +663,7 @@ suspend fun restoreBackup(ctx: Context, dao: AppDao, j: JSONObject): String {
 /** Prints the receipt right after a payment when the owner turned this on in the settings. */
 suspend fun autoPrintReceipt(ctx: Context, b: Book, s: SubscriberE, amount: Long, month: String) {
     if (!LocalPrefs.autoPrint(ctx) || LocalPrefs.printer(ctx).isEmpty()) return
-    val r = printText(ctx, receiptText(ctx, "مولدة بلس", s.name, money(amount), monthLabel(month),
+    val r = printText(ctx, receiptText(ctx, "مولدة+", s.name, money(amount), monthLabel(month),
         serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, month), debt = (b.debtTotal(s) - amount).coerceAtLeast(0)),
         qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
     android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()

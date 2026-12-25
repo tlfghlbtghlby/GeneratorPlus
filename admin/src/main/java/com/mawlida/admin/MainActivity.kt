@@ -101,7 +101,7 @@ fun Header(title: String) {
             .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("إدارة مولدة بلس", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("إدارة مولدة+", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(title, color = Gold, fontSize = 14.sp)
     }

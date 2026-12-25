@@ -177,7 +177,7 @@ suspend fun recordPayment(ctx: Context, dao: AppDao, b: Book, s: SubscriberE, mo
         PayKind.FREE -> "تسديد مجاني ${money(waive)} لـ ${s.name}"
     })
     if (print && cash > 0 && LocalPrefs.printer(ctx).isNotEmpty()) {
-        val r = printText(ctx, receiptText(ctx, "مولدة بلس", s.name, money(cash), monthLabel(month),
+        val r = printText(ctx, receiptText(ctx, "مولدة+", s.name, money(cash), monthLabel(month),
             serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, month), debt = (b.debtTotal(s) - cash - waive).coerceAtLeast(0), sub = s, book = b,
             at = made?.createdAt ?: now, payType = if (kind == PayKind.CUT) "تسديد مقطوع" else ""),
             qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })

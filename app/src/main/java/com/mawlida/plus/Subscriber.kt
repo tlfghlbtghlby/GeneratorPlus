@@ -326,7 +326,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
         val grp = myPays.filter { it.createdAt == p.createdAt && it.subscriberId == p.subscriberId }
         val due = allCharges.firstOrNull { it.month.take(7) == p.month.take(7) && it.manualId == null }?.due ?: 0L
         val who = if (p.createdBy.isBlank() || p.createdBy == Me.owner) "المالك" else (Me.names[p.createdBy]?.takeIf { it.isNotBlank() } ?: "محاسب")
-        val text = if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة بلس", s.name, money(p.amount), monthLabel(p.month),
+        val text = if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة+", s.name, money(p.amount), monthLabel(p.month),
             serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s), sub = s, book = b,
             at = p.createdAt, acct = who.takeIf { it != "المالك" } ?: "")
         ReceiptSheet(p, s, b.typeName(s), b.priceAt(s.typeId, p.month), due, who, canCancel = !readOnly && !Me.accountant && p.deletedAt == null,

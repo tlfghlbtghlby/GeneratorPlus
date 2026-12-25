@@ -30,7 +30,7 @@ fun receiptNoOf(createdAt: Long) = (createdAt / 1000 % 1_000_000).toString().pad
 /** One receipt listing every payment that was made together. */
 fun multiReceiptText(ctx: android.content.Context, b: Book, s: SubscriberE, group: List<PaymentE>, debtAfter: Long): String {
     val items = group.sortedBy { it.month }.map { monthLabel(it.month.take(7)) to money(it.amount) }
-    return receiptText(ctx, "مولدة بلس", s.name, money(group.sumOf { it.amount }), "",
+    return receiptText(ctx, "مولدة+", s.name, money(group.sumOf { it.amount }), "",
         serial = s.serial, amps = s.amps, ampPrice = 0, debt = debtAfter, items = items, receiptNo = receiptNoOf(group.first().createdAt), sub = s, book = b, at = group.first().createdAt)
 }
 

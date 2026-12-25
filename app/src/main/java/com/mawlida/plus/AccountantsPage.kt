@@ -276,7 +276,7 @@ fun AccountantDetailPage(api: Api, book: Book, scope: CoroutineScope, o: JSONObj
                     (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("code", c))
                     android.widget.Toast.makeText(ctx, "تم نسخ الرمز", android.widget.Toast.LENGTH_SHORT).show()
                 }, Modifier.weight(1f)) { Text("نسخ الرمز", fontSize = 13.sp) }
-                OutlinedButton({ shareText(ctx, "رمز دخولك كمحاسب في تطبيق مولدة بلس: ${fmtCode(c)}\nافتح التطبيق، اختر «أنا محاسب»، ثم «الرمز»، واكتب الرمز فقط. لا تشاركه مع أحد.") },
+                OutlinedButton({ shareText(ctx, "رمز دخولك كمحاسب في تطبيق مولدة+: ${fmtCode(c)}\nافتح التطبيق، اختر «أنا محاسب»، ثم «الرمز»، واكتب الرمز فقط. لا تشاركه مع أحد.") },
                     Modifier.weight(1f)) { Text("مشاركة", fontSize = 13.sp) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
