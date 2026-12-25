@@ -4,7 +4,7 @@ import { put, nextSerial, softDelete, touch } from '../lib/db'
 import { OldPay } from '../lib/oldpay'
 import { ActLog, lp, reminderText } from '../lib/prefs'
 import { STATEMENT_URL, multiReceiptText, receiptText } from '../lib/receipt'
-import { DebtE, DebtRow, Note, PaymentE, SubscriberE, WAIVE_MARK, isWaive } from '../lib/types'
+import { DebtE, DebtRow, Note, PaymentE, SubscriberE, WAIVE_MARK, isOff, isWaive, plainNote, withOff } from '../lib/types'
 import { PHONE_RULE, money, monthLabel, phoneLen, uuid, waLink, ymd } from '../lib/util'
 import { ActionCard, Btn, Card, Check, DateSelects, Dialog, Empty, Field, PageTop, Sheet, guard, toast } from './kit'
 import { InfoRow, PAY_STATES, PayStateKey, copyText, openLink, payState, shareText } from './common'
@@ -83,7 +83,7 @@ export function SubscribersTab({ readOnly, canAdd }: { readOnly: boolean; canAdd
         <button className={`btn ${viewActive(view) ? 'tonal' : 'out'}`} style={{ minWidth: 48, padding: 0, borderRadius: 14, fontSize: '1.25rem' }} onClick={() => setVs(true)}>⇅</button>
       </div>
       <div className="row" style={{ justifyContent: 'space-evenly' }}>
-        {(['OWES', 'PARTIAL', 'PAID', 'FREE'] as PayStateKey[]).map(k => (
+        {(['OWES', 'PARTIAL', 'PAID', 'FREE', 'OFF'] as PayStateKey[]).map(k => (
           <div key={k} className="row gap4"><span style={{ width: 10, height: 10, borderRadius: 5, background: PAY_STATES[k].color }} /><span className="sub" style={{ fontSize: '.6875rem' }}>{PAY_STATES[k].label}</span></div>
         ))}
       </div>
@@ -96,7 +96,7 @@ export function SubscribersTab({ readOnly, canAdd }: { readOnly: boolean; canAdd
           {list.map(s => (
             <div key={s.id} className="row" style={{ borderTop: '.5px solid color-mix(in srgb, var(--outline) 50%, transparent)', textAlign: 'center', cursor: 'pointer', alignItems: 'stretch' }} onClick={() => setOpenId(s.id)}>
               <div className="center" style={{ flex: .13, background: PAY_STATES[stateOf[s.id] ?? 'PAID'].color, color: '#fff', fontWeight: 700, fontSize: '.9375rem', padding: '14px 0', display: 'flex' }}>{s.serial}</div>
-              <div className="ell" style={{ flex: .47, padding: '14px 4px' }}>{s.name}</div>
+              <div className="ell" style={{ flex: .47, padding: '14px 4px', ...(isOff(s) ? { color: 'var(--on-surface-variant, #5F6368)' } : {}) }}>{s.name}{isOff(s) && <div style={{ fontSize: '.6875rem', fontWeight: 700 }}>غير مفعل</div>}</div>
               <div style={{ flex: .18, padding: '14px 0' }}>{s.amps}</div>
               {s.token
                 ? <div style={{ flex: .22, padding: '14px 0', color: 'var(--primary)', fontSize: '.8125rem', textDecoration: 'underline' }} onClick={e => { e.stopPropagation(); shareText('رابط كشف حسابك ودفعاتك: ' + STATEMENT_URL + s.token) }}>مشاركة</div>
@@ -190,9 +190,9 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
           {s.fixedAmount > 0 && <InfoRow icon="💵" k="مبلغ شهري ثابت" v={money(s.fixedAmount)} />}
           <InfoRow icon="🧩" k="الاشتراك" v={type?.name ?? '—'} />
           {s.phone.trim() && Me.can('phones') && <InfoRow icon="📞" k="الهاتف" v={<span className="ltr">{s.phone}</span>} />}
-          <InfoRow icon="📋" k="حالة الاشتراك" v="مفعل" color="#4CAF50" />
+          <InfoRow icon="📋" k="حالة الاشتراك" v={isOff(s) ? 'غير مفعل' : 'مفعل'} color={isOff(s) ? '#5F6368' : '#4CAF50'} />
           <InfoRow icon="📅" k="تاريخ الاشتراك" v={date} />
-          {s.note.trim() && <InfoRow icon="📝" k="ملاحظة" v={s.note} />}
+          {plainNote(s.note).trim() && <InfoRow icon="📝" k="ملاحظة" v={plainNote(s.note)} />}
           {s.phone.trim() && lp.waOn() && Me.can('wa') && <div style={{ marginTop: 10 }}>
             <Btn full kind="round" style={{ background: '#25D366', color: '#fff', fontSize: '1rem' }} onClick={() => openLink(waLink(s.phone, reminderText(s.name, money(b.debtTotal(s)), monthLabel(b.month))))}>ارسال رسالة على الوتساب</Btn></div>}
         </Card>
@@ -302,7 +302,7 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
   const [serial, setSerial] = useState(cur ? String(cur.serial) : ''), [gift, setGift] = useState(cur && cur.giftAmps > 0 ? String(cur.giftAmps) : '')
   const [free, setFree] = useState(cur?.isFree ?? false), [fixed, setFixed] = useState(cur && cur.fixedAmount > 0 ? String(cur.fixedAmount) : '')
   const [typeId, setTypeId] = useState(cur?.typeId ?? b.types[0]?.id ?? ''), [phone, setPhone] = useState(cur?.phone ?? '')
-  const [note, setNote] = useState(cur?.note ?? ''), [house, setHouse] = useState(cur?.houseNumber ?? '')
+  const [off, setOff] = useState(cur ? isOff(cur) : false), [note, setNote] = useState(plainNote(cur?.note ?? '')), [house, setHouse] = useState(cur?.houseNumber ?? '')
   const [dd, setDd] = useState(c0.getDate()), [mm, setMm] = useState(c0.getMonth() + 1), [yy, setYy] = useState(c0.getFullYear())
   const [sheet, setSheet] = useState(false), [pick, setPick] = useState('')
   const [boardId, setBoardId] = useState(cur?.boardId ?? presetBoard), [fuseId, setFuseId] = useState(cur?.fuseId ?? presetFuse)
@@ -324,8 +324,8 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
     const created = new Date(yy, mm - 1, Math.min(dd, last), 12, 0, 0).getTime()
     const sr = +serial || 0, now = Date.now()
     ActLog.add((cur ? 'تعديل مشترك: ' : 'إضافة مشترك: ') + name.trim())
-    if (!cur) await put('subscribers', { id: uuid(), serial: sr || await nextSerial(), name: name.trim(), phone: phone.trim(), amps: a, typeId, note: note.trim(), createdAt: created, token: '', boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), ...base(now) } as SubscriberE)
-    else await put('subscribers', touch({ ...cur, name: name.trim(), phone: phone.trim(), amps: a, typeId, note: note.trim(), serial: sr || cur.serial, boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), createdAt: created }, now))
+    if (!cur) await put('subscribers', { id: uuid(), serial: sr || await nextSerial(), name: name.trim(), phone: phone.trim(), amps: a, typeId, note: withOff(note, off), createdAt: created, token: '', boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), ...base(now) } as SubscriberE)
+    else await put('subscribers', touch({ ...cur, name: name.trim(), phone: phone.trim(), amps: a, typeId, note: withOff(note, off), serial: sr || cur.serial, boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), createdAt: created }, now))
     onClose()
   }
   return (
@@ -342,6 +342,7 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
         <FormField icon="🎁" label="أمبير هدية (غير محسوب بالمال)" value={gift} onChange={setGift} number max={4} />
         <FormField icon="💵" label="مبلغ شهري ثابت (بدون تسعيرة)" value={fixed} onChange={setFixed} number max={9} />
         <Check label="اشتراك مجاني (لا تُحسب عليه استحقاقات)" checked={free} onChange={setFree} bold />
+        <Check label="غير مفعل (يبقى في القائمة ولا يُحسب عليه ولا يدخل في الإحصائيات)" checked={off} onChange={setOff} bold />
         <div className="sub small">إذا كتبت مبلغاً ثابتاً يدفعه المشترك كل شهر نفس المبلغ بغض النظر عن التسعيرة. أمبيرات الهدية لا تُحسب عليه، لكنها تظهر في الإحصائيات ضمن العدد الحقيقي.</div>
         <FormField icon="#" label="رقم الجوزة" value={serial} onChange={setSerial} number max={6} />
         {selBtn('🧩', 'الاشتراك', b.types.find(t => t.id === typeId)?.name ?? 'اختر الاشتراك', () => setSheet(true))}

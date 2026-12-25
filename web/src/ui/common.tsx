@@ -1,6 +1,6 @@
 import { ReactNode, useState } from 'react'
 import { Book } from '../lib/book'
-import { SubscriberE } from '../lib/types'
+import { SubscriberE, isOff } from '../lib/types'
 import { money, monthLabel, shiftMonth } from '../lib/util'
 import { Btn, toast } from './kit'
 
@@ -34,12 +34,13 @@ export function pickFile(accept: string): Promise<File | null> {
   })
 }
 
-export type PayStateKey = 'FREE' | 'PAID' | 'PARTIAL' | 'OWES'
+export type PayStateKey = 'FREE' | 'PAID' | 'PARTIAL' | 'OWES' | 'OFF'
 export const PAY_STATES: Record<PayStateKey, { label: string; color: string }> = {
   FREE: { label: 'مجاني', color: '#8A8F98' }, PAID: { label: 'مسدد', color: '#2E9E5B' },
-  PARTIAL: { label: 'مسدد جزئياً', color: '#E08A1E' }, OWES: { label: 'عليه دين', color: '#D64545' },
+  PARTIAL: { label: 'مسدد جزئياً', color: '#E08A1E' }, OWES: { label: 'عليه دين', color: '#D64545' }, OFF: { label: 'غير مفعل', color: '#5F6368' },
 }
 export function payState(b: Book, s: SubscriberE): PayStateKey {
+  if (isOff(s)) return 'OFF'
   const ch = b.charges(s), left = ch.reduce((n, c) => n + c.left, 0)
   if (left <= 0) return s.isFree && ch.length === 0 ? 'FREE' : 'PAID'
   if (ch.some(c => c.paid > 0 && c.left > 0)) return 'PARTIAL'

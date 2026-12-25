@@ -1,4 +1,4 @@
-import { AmpPriceE, BoardE, DebtE, DebtRow, FuseE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE, WRow, isWaive } from './types'
+import { AmpPriceE, BoardE, DebtE, DebtRow, FuseE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE, WRow, isOff, isWaive } from './types'
 import { currentMonth, monthKeyOf, shiftMonth, ymd } from './util'
 
 class Ch { constructor(public date: string, public amount: number, public manualId: string | null = null, public note = '') {} }
@@ -47,7 +47,7 @@ export class Book {
     this.waives = this.eff.filter(p => isWaive(p))
     this.price = Object.fromEntries(types.map(t => [t.id, t.ampPrice]))
     // like the other program: a subscriber counts from his first full month, and free subscribers are not counted
-    this.active = subs.filter(s => !s.isFree && this.fixedStart(s) <= month)
+    this.active = subs.filter(s => !s.isFree && !isOff(s) && this.fixedStart(s) <= month)
     for (const p of [...this.pays, ...this.waives]) {
       const l = this.paysBySub.get(p.subscriberId); if (l) l.push(p); else this.paysBySub.set(p.subscriberId, [p])
       this.paidTotal.set(p.subscriberId, (this.paidTotal.get(p.subscriberId) ?? 0) + p.amount)
@@ -68,7 +68,7 @@ export class Book {
     return new Date(s.createdAt).getDate() === 1 ? k : shiftMonth(k, 1)
   }
   dueIn(s: SubscriberE, m: string) {
-    if (s.isFree) return 0
+    if (s.isFree || isOff(s)) return 0
     if (s.fixedAmount > 0) return m >= this.fixedStart(s) ? s.fixedAmount : 0
     return m >= this.fixedStart(s) ? s.amps * this.priceAt(s.typeId, m) : 0
   }
@@ -85,7 +85,7 @@ export class Book {
     const typePrices = this.pricesByType.get(s.typeId) ?? []
     const own = typePrices.filter(p => p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start))
     const list: Ch[] = []
-    if (s.isFree) { /* no automatic charges */ }
+    if (s.isFree || isOff(s)) { /* no automatic charges */ }
     else if (s.fixedAmount > 0) {
       let m = this.fixedStart(s), n = 0
       while (m <= end && n < 240) { list.push(new Ch(m + '-01', s.fixedAmount)); m = shiftMonth(m, 1); n++ }
@@ -109,7 +109,7 @@ export class Book {
     })
   }
   removedFor(s: SubscriberE): DebtRow[] {
-    if (s.isFree || s.fixedAmount > 0) return []
+    if (s.isFree || isOff(s) || s.fixedAmount > 0) return []
     const start = monthKeyOf(s.createdAt), end = currentMonth(), since = ymd(s.createdAt)
     const full = (m: string) => (m.length === 7 ? m + '-01' : m)
     return this.removed.filter(p => p.typeId === s.typeId && p.month.slice(0, 7) <= end && (full(p.month) >= since || p.month.slice(0, 7) > start))

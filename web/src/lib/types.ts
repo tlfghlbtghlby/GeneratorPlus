@@ -1,5 +1,11 @@
 export interface Base { id: string; updatedAt: number; deletedAt: number | null; dirty: boolean; pushed: boolean; attempts: number }
 export interface SubTypeE extends Base { name: string; ampPrice: number }
+/** A subscriber the owner stopped: kept in the list (grey, marked) but not billed or counted. Kept as the first character of the note, so every device and the server carry it without a new column. */
+export const OFF_MARK = '⛔'
+export const isOff = (s: { note: string }) => s.note.startsWith(OFF_MARK)
+export const plainNote = (n: string) => (n.startsWith(OFF_MARK) ? n.slice(OFF_MARK.length).trim() : n)
+export const withOff = (n: string, off: boolean) => ((off ? OFF_MARK + ' ' : '') + plainNote(n).trim()).trim()
+
 export interface SubscriberE extends Base {
   serial: number; name: string; phone: string; amps: number; typeId: string; note: string; createdAt: number
   token: string; boardId: string; fuseId: string; fixedAmount: number; giftAmps: number; isFree: boolean; houseNumber: string

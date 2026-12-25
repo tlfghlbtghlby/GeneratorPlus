@@ -3,6 +3,7 @@ import wasmUrl from 'sql.js/dist/sql-wasm-browser.wasm?url'
 import { md5 } from 'js-md5'
 import { db } from './db'
 import { monthKeyOf } from './util'
+import { isOff, withOff } from './types'
 
 /** Same ids as the Android app makes (a name-based UUID), so the same backup restored on two devices never doubles. */
 function uid(s: string | null | undefined): string {
@@ -80,9 +81,8 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string, pct: nu
       if (str(o.notes)) extra.push(o.notes)
       if (num(o.amperDiscount) > 0) extra.push(`خصم ${num(o.amperDiscount)} أمبير`)
       const inactive = !num(o.isActive)
-      if (inactive) extra.push('غير مفعل')
       const e = { id: uid(o.id), serial: num(o.index), name: str(o.name) ?? 'مشترك', phone: str(o.phoneNumber) ?? '', amps: num(o.amperCount), typeId: uid(o.subscriptionId),
-        note: extra.join(' | '), createdAt: ts(o.createdAt, now), updatedAt: now, deletedAt: inactive ? now : null, dirty: true, pushed: false, attempts: 0, token: '',
+        note: withOff(extra.join(' | '), inactive), createdAt: ts(o.createdAt, now), updatedAt: now, deletedAt: null, dirty: true, pushed: false, attempts: 0, token: '',
         boardId: str(o.boardId) ? uid(o.boardId) : '', fuseId: str(o.phaseId) ? uid(o.phaseId) : '', fixedAmount: num(o.fixedDueAmount), giftAmps: 0, isFree: !!num(o.isFree), houseNumber: str(o.houseNumber) ?? '' }
       subById.set(o.id, e); subRows.push(e)
     }
@@ -114,7 +114,7 @@ export async function moliImport(buf: ArrayBuffer, progress: (p: string, pct: nu
       const rate = rateById.get(d.rateId)
       const since = new Date(sub.createdAt).toISOString().slice(0, 10)
       const rateDate = rate ? String(rate.date ?? '').slice(0, 10) : null
-      const derived = rate && rateDate && rateDate >= since ? sub.amps * num(rate.amperCost) : 0
+      const derived = !isOff(sub) && rate && rateDate && rateDate >= since ? sub.amps * num(rate.amperCost) : 0
       const extra = num(d.amount) - derived
       if (extra > 0) debts.push({ id: uid('due:' + d.id), subscriberId: sub.id, amount: extra, date: rateDate ?? (String(d.createdAt ?? '').slice(0, 10) || since), note: str(d.description) ?? 'مستحق مستورد', deletedAt: null, ...base })
     }
