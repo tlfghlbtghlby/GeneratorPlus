@@ -1,6 +1,7 @@
 /** Compares typed names loosely: invisible marks, tashkeel, spaces and alef/yaa/taa-marbuta spellings do not matter. */
-export const normName = (s: string) => s.normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u0640\u064B-\u065F]/g, '')
-  .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim().toLowerCase()
+export const normName = (s: string) => s.normalize('NFKC').toLowerCase()
+  .replace(/[أإآٱ]/g, 'ا').replace(/[ىیئ]/g, 'ي').replace(/ک/g, 'ك').replace(/[ةہھ]/g, 'ه').replace(/ؤ/g, 'و')
+  .replace(/[^\p{L}\p{N}]/gu, '').replace(/\p{M}/gu, '')
 export const sameName = (a: string, b: string) => normName(a) !== '' && normName(a) === normName(b)
 export const money = (v: number) => Math.round(v).toLocaleString('en-US') + ' د.ع'
 const p2 = (n: number) => String(n).padStart(2, '0')
