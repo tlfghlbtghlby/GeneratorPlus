@@ -115,7 +115,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
                 check()
                 try {
                     api.softDeleteIds(t, ids, iso(editMs(k)))
-                    ids.chunked(300).forEach { part -> w.execSQL("UPDATE $t SET dirty=0 WHERE deletedAt=? AND id IN (${part.joinToString(",") { "?" }})", arrayOf<Any>(k) + part.toTypedArray<Any>()) }
+                    ids.chunked(300).forEach { part -> w.execSQL("UPDATE $t SET dirty=0 WHERE deletedAt=? AND id IN (${part.joinToString(",") { "?" }})", (listOf<Any>(k) + part).toTypedArray()) }
                 } catch (e: ApiException) { if (offline(e)) throw e }
             }
         }
