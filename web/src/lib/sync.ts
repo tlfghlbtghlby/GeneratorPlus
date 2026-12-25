@@ -218,7 +218,7 @@ export class SyncEngine {
     for (;;) {
       const page = await api.purgedSince(cur, offset)
       for (const o of page) {
-        const m: Record<string, TName> = { boards: 'boards', fuses: 'fuses', manual_debts: 'manual_debts', sub_types: 'sub_types', amp_prices: 'amp_prices' }
+        const m: Record<string, TName> = { boards: 'boards', fuses: 'fuses', manual_debts: 'manual_debts', sub_types: 'sub_types', amp_prices: 'amp_prices', subscribers: 'subscribers', payments: 'payments', resources: 'resources', ops_entries: 'ops_entries', wallet_entries: 'wallet_entries' }
         if (m[o.tbl]) await dropClean(m[o.tbl], o.row_id)
         if (newest == null || o.purged_at > newest) newest = o.purged_at
       }

@@ -137,6 +137,13 @@ export class Api {
   async softDeleteAll(table: string, deletedIso: string) {
     await this.call('PATCH', rest(`${table}?owner_id=eq.${this.userId}&deleted_at=is.null`), JSON.stringify({ deleted_at: deletedIso, edited_at: deletedIso }), true, 'return=minimal')
   }
+  /** Erases rows for good on the server (only the owner may). Throws if the server refuses. */
+  async deleteRows(table: string, col: string, ids: string[]) {
+    for (let i = 0; i < ids.length; i += 80) {
+      const part = ids.slice(i, i + 80).join(',')
+      await this.call('DELETE', rest(`${table}?owner_id=eq.${this.userId}&${col}=in.(${part})`), null, true, 'return=minimal')
+    }
+  }
   async patchRow(table: string, id: string, fields: object) { await this.call('PATCH', rest(`${table}?id=eq.${id}`), JSON.stringify(fields), true, 'return=minimal') }
   async patchRowIfNewer(table: string, id: string, fields: object, editedIso: string): Promise<boolean> {
     const r = await this.call('PATCH', rest(`${table}?id=eq.${id}&or=(edited_at.is.null,edited_at.lte.${editedIso})`), JSON.stringify(fields), true, 'return=representation')

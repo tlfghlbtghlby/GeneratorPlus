@@ -95,6 +95,10 @@ export async function wipeAll(now = Date.now()) {
     await db().tbl(t).toCollection().filter((r: any) => r.deletedAt == null).modify({ deletedAt: now, updatedAt: now, dirty: true, attempts: 0 })
   }
 }
+/** Removes rows from this device for good (after the server erased them). */
+export async function dropRows(t: TName, col: 'id' | 'subscriberId', ids: string[]) {
+  if (ids.length) await db().tbl(t).where(col).anyOf(ids).delete()
+}
 export async function nextSerial() { const l = await db().subscribers.toArray(); return l.reduce((m, s) => Math.max(m, s.serial), 0) + 1 }
 export async function purgeOld() {
   const t = Date.now() - 15 * 86400000
