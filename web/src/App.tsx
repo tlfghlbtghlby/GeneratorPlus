@@ -109,10 +109,8 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
     })()
     const online = () => { if (lp.autoSync()) sync.run() }
     window.addEventListener('online', online)
-    const vis = () => { if (document.visibilityState === 'visible' && lp.autoSync()) sync.run() }
-    document.addEventListener('visibilitychange', vis)
     purgeOld().catch(() => {})
-    return () => { stop = true; clearTimeout(timer); window.removeEventListener('online', online); document.removeEventListener('visibilitychange', vis) }
+    return () => { stop = true; clearTimeout(timer); window.removeEventListener('online', online) }
   }, []) // eslint-disable-line
   useEffect(() => { if ((data?.dirty ?? 0) > 0 && lp.autoSync()) { const t = setTimeout(() => sync.run(), 800); return () => clearTimeout(t) } }, [data?.dirty]) // eslint-disable-line
   useEffect(() => {
