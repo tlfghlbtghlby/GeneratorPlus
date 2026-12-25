@@ -1,3 +1,5 @@
+import { SavedScreen } from './ui/saved'
+import { rememberOwner, setAccountants, rememberAccountant, savedAll } from './lib/saved'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Me, api, isOffline } from './lib/api'
 import { Book } from './lib/book'
@@ -16,7 +18,7 @@ import { StatsTab, opsAlerts } from './ui/stats'
 import { FinanceTab } from './ui/finance'
 import { SettingsTab } from './ui/settings'
 
-type Screen = { k: 'loading' } | { k: 'auth'; msg: string } | { k: 'maint' } | { k: 'locked'; settings: RemoteSettings } | { k: 'home'; profile: Profile | null; license: License; settings: RemoteSettings; acc: string | null }
+type Screen = { k: 'loading' } | { k: 'saved' } | { k: 'auth'; msg: string } | { k: 'maint' } | { k: 'locked'; settings: RemoteSettings } | { k: 'home'; profile: Profile | null; license: License; settings: RemoteSettings; acc: string | null }
 const EMPTY: RemoteSettings = { whatsappNumber: '', whatsappLink: '', telegramLink: '', supportLink: '', websiteLink: '', notice: '', maintenance: false }
 
 if (!localStorage.getItem('gp_installed')) localStorage.setItem('gp_installed', String(Date.now()))
@@ -55,15 +57,16 @@ export default function App() {
       if (await api.restore()) {
         const o = localStorage.getItem('gp_acc_' + api.userId); if (o) api.setOwner(o)
         enter()
-      } else setScr({ k: 'auth', msg: '' })
+      } else setScr(savedAll().length ? { k: 'saved' } : { k: 'auth', msg: '' })
     })()
   }, [enter])
 
-  const logout = useCallback(() => { api.logout(); setScr({ k: 'auth', msg: '' }) }, [])
+  const logout = useCallback(() => { api.logout(); setScr(savedAll().length ? { k: 'saved' } : { k: 'auth', msg: '' }) }, [])
 
   let body
   if (scr.k === 'loading') body = <div className="loading"><img src="/icon-512.png" width={88} height={88} style={{ borderRadius: 20 }} alt="" /></div>
-  else if (scr.k === 'auth') body = <AuthScreen initialMessage={scr.msg} onDone={() => enter()} />
+  else if (scr.k === 'saved') body = <SavedScreen onDone={() => enter()} onOther={() => setScr({ k: 'auth', msg: '' })} />
+  else if (scr.k === 'auth') body = <AuthScreen initialMessage={scr.msg} onDone={() => enter()} onBack={savedAll().length ? () => setScr({ k: 'saved' }) : undefined} />
   else if (scr.k === 'maint') body = <NoticeScreen title="التطبيق في صيانة مؤقتة" body="نعمل على تحسين الخدمة، يرجى المحاولة بعد قليل." onRetry={enter} />
   else if (scr.k === 'locked') body = <LockedScreen settings={scr.settings} onRetry={enter} onLogout={logout} />
   else body = <Home key={scr.acc ?? 'owner'} profile={scr.profile} license={scr.license} settings={scr.settings} onRefresh={enter} onLogout={logout} onRoleChange={o => { if (o) localStorage.setItem('gp_acc_' + api.userId, o); else localStorage.removeItem('gp_acc_' + api.userId); api.setOwner(o); setScr({ ...scr, acc: o }) }} onTheme={restoreTheme} />
@@ -123,6 +126,21 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
   const book = useMemo(() => data ? new Book(data.types, visibleSubs, data.pays, month, data.res, data.wallet, data.prices, data.manual, data.boards, data.fuses, data.removedAmps) : null, [data, visibleSubs, month])
   if (!data || !book) return <div className="loading"><img src="/icon-512.png" width={88} height={88} style={{ borderRadius: 20 }} alt="" /></div>
   const alerts = limited ? [] : opsAlerts(data.ops)
+  useEffect(() => {
+    const uid = api.userId; if (!uid || !ready) return
+    ;(async () => {
+      try {
+        if (!api.dataOwner) {
+          rememberOwner(uid, profile, api.email)
+          const arr = await api.accountantLinks()
+          setAccountants(uid, arr.filter((o: any) => o.active !== false).map((o: any) => ({ id: o.accountant_id, name: o.name ?? '', phone: o.phone ?? '' })))
+        } else {
+          const info = await api.myAccountantInfo()
+          rememberAccountant(api.dataOwner, profile, uid, info?.name ?? '')
+        }
+      } catch { /* offline */ }
+    })()
+  }, [ready, profile])
   const ctx: AppCtx = { data, book, month, setMonth, limited, sync, profile, license, settings, onRefresh, onLogout, rerender: () => rerender(x => x + 1) }
   const tabs: [string, string, number][] = [['👥', 'قائمة المشتركين', 0]]
   if (!limited || Me.can('stats')) tabs.push(['📊', 'الإحصائيات', 1])

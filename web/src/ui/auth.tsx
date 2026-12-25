@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../lib/api'
+import { notePhone } from '../lib/saved'
 import { Profile } from '../lib/types'
 import { PHONE_RULE, phoneLen } from '../lib/util'
 import { Btn, Card, Field, Select } from './kit'
@@ -16,7 +17,7 @@ export function BrandHeader({ subtitle }: { subtitle: string }) {
   )
 }
 
-export function AuthScreen({ initialMessage, onDone }: { initialMessage: string; onDone: (accOwner: string | null) => void }) {
+export function AuthScreen({ initialMessage, onDone, onBack }: { initialMessage: string; onDone: (accOwner: string | null) => void; onBack?: () => void }) {
   const [register, setRegister] = useState(false)
   const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [show, setShow] = useState(false)
   const [ownerName, setOwnerName] = useState(''), [phone, setPhone] = useState(''), [gen, setGen] = useState(''), [gov, setGov] = useState(''), [area, setArea] = useState('')
@@ -38,7 +39,7 @@ export function AuthScreen({ initialMessage, onDone }: { initialMessage: string;
           if (!password) return setError('اكتب كلمة السر')
           setBusy(true); owner = await api.accountantLoginPhone(ph, password)
         }
-        localStorage.setItem('gp_acc_' + api.userId, owner); api.setOwner(owner); onDone(owner); return
+        localStorage.setItem('gp_acc_' + api.userId, owner); if (accMode === 'phone') notePhone(api.userId!, email.trim()); api.setOwner(owner); onDone(owner); return
       }
       if (!register) {
         if (!em) return setError('اكتب بريدك الإلكتروني أو رقم هاتفك')
@@ -62,6 +63,7 @@ export function AuthScreen({ initialMessage, onDone }: { initialMessage: string;
   const eye = <Btn kind="text" size="sm" onClick={() => setShow(!show)}>{show ? 'إخفاء' : 'إظهار'}</Btn>
   return (
     <div className="grad scroll" style={{ minHeight: '100%', padding: '40px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
+      {onBack && <Btn kind="text" onClick={onBack} style={{ alignSelf: 'flex-start' }}>‹ الحسابات المحفوظة</Btn>}
       <img src="/icon-512.png" width={96} height={96} style={{ borderRadius: 22 }} alt="مولدة بلس" />
       <h1 style={{ margin: 0, fontSize: '1.75rem' }}>مولدة بلس</h1>
       <div className="sub">{isAcc && !register ? 'دخول المحاسب' : register ? 'أنشئ حسابك وابدأ تجربتك المجانية' : 'أهلاً بعودتك، سجّل دخولك للمتابعة'}</div>
