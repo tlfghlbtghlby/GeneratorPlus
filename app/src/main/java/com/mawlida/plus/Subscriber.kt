@@ -96,7 +96,6 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     BackHandler { onBack() }
     val allCharges = b.charges(s)
     val debts = allCharges.filter { it.left > 0 }
-    val settled = allCharges.filter { it.left <= 0 }.sortedByDescending { it.month }
     val myPays = (b.pays + b.waives).filter { it.subscriberId == s.id }.sortedByDescending { it.createdAt }
     val type = b.types.firstOrNull { it.id == s.typeId }
     val date = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date(s.createdAt))
@@ -177,16 +176,6 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                     button = "تسديد", danger = true) {
                     // Paying follows the "pay" permission only; editing/adding debts stays owner-only.
                     if (d.manualId != null && !readOnly) debtOpt = d else if (Me.can("pay")) payFor = d
-                }
-            }
-            if (settled.isNotEmpty()) {
-                item { Spacer(Modifier.height(4.dp)); Text("مستحقات مسددة (${settled.size})", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
-                items(settled, key = { "s" + it.month + it.due + (it.manualId ?: "") }) { d ->
-                    ActionCard(if (d.manualId != null) "✍" else "📅", showDate(d.month),
-                        "المبلغ ${money(d.due)} • مسدد بالكامل" + (if (d.note.isNotBlank()) " • ${d.note}" else ""),
-                        button = if (d.manualId != null && !readOnly) "تفاصيل" else "مسدد ✓") {
-                        if (!readOnly && d.manualId != null) debtOpt = d
-                    }
                 }
             }
             val gone = b.removedFor(s)
