@@ -49,7 +49,7 @@ object MoliImport {
 
     private fun ts(s: String?, fallback: Long): Long = try {
         val f = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US); f.timeZone = java.util.TimeZone.getTimeZone("UTC")
-        f.parse(s!!.take(19))!!.time
+        f.parse(s!!.trim().take(19).replace(' ', 'T'))!!.time   // the backup writes "2024-12-21 10:16:53" with a space
     } catch (e: Exception) { fallback }
 
     private fun rows(db: android.database.sqlite.SQLiteDatabase, table: String): List<Map<String, Any?>> {
