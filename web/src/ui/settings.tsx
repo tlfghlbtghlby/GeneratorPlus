@@ -5,7 +5,7 @@ import { ActLog, DEFAULT_PAY_TEMPLATE, DEFAULT_TEMPLATE, lp } from '../lib/prefs
 import { FONT_FAMILIES, applyAppearance } from '../lib/theme'
 import { receiptText, renderReceipt, STATEMENT_URL, printText } from '../lib/receipt'
 import { daysLeft, PaymentE, RemoteSettings, WAIVE_MARK } from '../lib/types'
-import { currentMonth, uuid, ymd } from '../lib/util'
+import { currentMonth, sameName, uuid, ymd } from '../lib/util'
 import { ActionCard, Btn, Card, Check, Dialog, Field, PageTop, SGroup, SRow, Sheet, Switch, guard, toast } from './kit'
 import { openLink } from './common'
 import { AccountantsPage, RestorePage, SessionsPage } from './admin'
@@ -315,7 +315,7 @@ function DangerDialog({ wipe, onClose, onDone }: { wipe: boolean; onClose: () =>
   const { book, profile } = useApp()
   const need = (lp.gen() || profile?.generatorName || '').trim()
   const [typed, setTyped] = useState(''), [busy, setBusy] = useState(false)
-  const ok = need !== '' && typed.trim() === need && !busy
+  const ok = need !== '' && sameName(typed, need) && !busy
   const owing = book.subs.filter(s => book.debtTotal(s) > 0).length
   return (
     <Dialog title={wipe ? 'حذف جميع بيانات التطبيق' : 'تصفير رصيد جميع المشتركين'} onClose={() => !busy && onClose()} actions={<>
@@ -331,7 +331,7 @@ function DangerDialog({ wipe, onClose, onDone }: { wipe: boolean; onClose: () =>
       }}>{wipe ? 'حذف الكل' : 'تصفير'}</Btn><Btn kind="text" disabled={busy} onClick={onClose}>إلغاء</Btn></>}>
       <div>{wipe ? 'سيتم حذف كل المشتركين والدفعات والديون والمصروفات والمحفظة والبوردات والاشتراكات والتسعيرات، ويبدأ التطبيق فارغاً. تبقى المحذوفات في سلة المحذوفات.'
         : `سيتم إعفاء الديون المستحقة على جميع المشتركين (${owing} مشترك عليه دين) فيصبح رصيد كل مشترك صفراً. لا يُحسب الإعفاء مبلغاً مستلماً، ويمكن حذف كل إعفاء من صفحة المشترك.`}</div>
-      {!need ? <div className="err">اكتب اسم المولدة أولاً من الإعدادات (اسم المولدة) ثم أعد المحاولة.</div> : <><b>للتأكيد اكتب اسم المولدة كما هو: {need}</b><Field label="" value={typed} onChange={setTyped} placeholder={need} /></>}
+      {!need ? <div className="err">اكتب اسم المولدة أولاً من الإعدادات (اسم المولدة) ثم أعد المحاولة.</div> : <><b>للتأكيد اكتب اسم المولدة كما هو: {need}</b><Field label="" value={typed} onChange={setTyped} placeholder={need} />{typed.trim() !== "" && !ok && <div className="err small">الاسم غير مطابق بعد</div>}</>}
     </Dialog>)
 }
 
