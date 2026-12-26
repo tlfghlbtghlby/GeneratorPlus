@@ -141,9 +141,6 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
       } catch { /* offline */ }
     })()
   }, [ready, profile])
-  if (!data || !book) return <div className="loading"><img src="/icon-512.png" width={88} height={88} style={{ borderRadius: 20 }} alt="" /></div>
-  const alerts = limited ? [] : opsAlerts(data.ops)
-  const ctx: AppCtx = { data, book, month, setMonth, limited, sync, profile, license, settings, onRefresh, onLogout, rerender: () => rerender(x => x + 1) }
   const tabs: [string, string, number][] = [['👥', 'قائمة المشتركين', 0]]
   if (!limited || Me.can('stats')) tabs.push(['📊', 'الإحصائيات', 1])
   if (!limited || Me.can('resources')) tabs.push(['🛠', 'الموارد', 2])
@@ -152,6 +149,9 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
   const prevTab = useRef(cur)
   const dir = cur >= prevTab.current ? 1 : -1
   useEffect(() => { prevTab.current = cur }, [cur])
+  if (!data || !book) return <div className="loading"><img src="/icon-512.png" width={88} height={88} style={{ borderRadius: 20 }} alt="" /></div>
+  const alerts = limited ? [] : opsAlerts(data.ops)
+  const ctx: AppCtx = { data, book, month, setMonth, limited, sync, profile, license, settings, onRefresh, onLogout, rerender: () => rerender(x => x + 1) }
   return (
     <Ctx.Provider value={ctx}>
       <div className="col" style={{ flex: 1, minHeight: 0 }}>
