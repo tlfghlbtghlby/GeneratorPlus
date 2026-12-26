@@ -470,19 +470,20 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
     val stateOf = b.payStates
     val debtOf = b.debtTotals
     val boardName = remember(b) { b.boards.associate { it.id to it.name } }
-    val list = b.subs.filter { q.isBlank() || it.name.contains(q, true) || it.phone.contains(q) || it.serial.toString() == q.trim() }
-        .filter { view.boards.isEmpty() || it.boardId in view.boards }
-        .filter { view.states.isEmpty() || stateOf[it.id] in view.states }
+    val vBoards = view.boards; val vStates = view.states; val vSort = view.sort; val vDesc = view.desc
+    val list = remember(b, q, vBoards, vStates, vSort, vDesc) { b.subs.filter { q.isBlank() || it.name.contains(q, true) || it.phone.contains(q) || it.serial.toString() == q.trim() }
+        .filter { vBoards.isEmpty() || it.boardId in vBoards }
+        .filter { vStates.isEmpty() || stateOf[it.id] in vStates }
         .let { l ->
-            val c: Comparator<SubscriberE> = when (view.sort) {
+            val c: Comparator<SubscriberE> = when (vSort) {
                 SubSort.SERIAL -> compareBy { it.serial }
                 SubSort.NAME -> compareBy { it.name }
                 SubSort.AMPS -> compareBy { it.amps }
                 SubSort.DEBT -> compareBy { debtOf[it.id] ?: 0L }
                 SubSort.BOARD -> compareBy<SubscriberE> { boardName[it.boardId] ?: "" }.thenBy { it.serial }
             }
-            l.sortedWith(if (view.desc) c.reversed() else c)
-        }
+            l.sortedWith(if (vDesc) c.reversed() else c)
+        } }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -638,8 +639,8 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
     var adjusting by remember { mutableStateOf<PaymentE?>(null) }
     val ctx = LocalContext.current
     var paying by remember { mutableStateOf<SubscriberE?>(null) }
-    val unpaid = b.active.filter { b.left(it) > 0 }.sortedByDescending { b.left(it) }
-    val monthPays = b.pays.filter { it.month == month }
+    val unpaid = remember(b, month) { b.active.filter { b.left(it) > 0 }.sortedByDescending { b.left(it) } }
+    val monthPays = remember(b, month) { b.pays.filter { it.month == month } }
     val byId = b.subs.associateBy { it.id }
 
     Screen2("المستحقات") {
