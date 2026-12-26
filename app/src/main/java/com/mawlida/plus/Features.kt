@@ -211,18 +211,29 @@ class Book(
     fun due(s: SubscriberE) = dueIn(s, month)
     fun paid(s: SubscriberE) = paidIn(s, month)
     fun left(s: SubscriberE) = (due(s) - paid(s)).coerceAtLeast(0)
-    val totalDue get() = active.sumOf { due(it) }
+    val totalDue: Long by lazy { active.sumOf { due(it) } }
     val totalPaid: Long by lazy { pays.filter { it.month == month }.sumOf { it.amount } }
-    val totalLeft get() = active.sumOf { left(it) }
+    val totalLeft: Long by lazy { active.sumOf { left(it) } }
     val totalCredit: Long by lazy { subs.sumOf { creditOf(it) } }
     /** Amps that are charged (paid for), amps given as gifts, and the real total delivered. */
     val paidAmps: Int by lazy { active.sumOf { ampsIn(it, month) } }
     /** What the month's cards show, as the other program does: payments made on the month's dues, plus what is still owed. */
     val cardPaid: Long by lazy { active.sumOf { paid(it) } }
-    val giftAmps get() = active.sumOf { it.giftAmps }
-    val totalAmps get() = paidAmps + giftAmps
-    val totalExpenses get() = res.filter { it.month == month }.sumOf { it.amount }
-    val net get() = totalPaid - totalExpenses
+    val giftAmps: Int by lazy { active.sumOf { it.giftAmps } }
+    val totalAmps: Int by lazy { paidAmps + giftAmps }
+    val totalExpenses: Long by lazy { res.filter { it.month == month }.sumOf { it.amount } }
+    val net: Long by lazy { totalPaid - totalExpenses }
+    /** The statistics cards' counts, worked out once with the book rather than on every draw of the screen. */
+    val billable: List<SubscriberE> by lazy { active.filter { due(it) > 0 } }
+    val paidCount: Int by lazy { billable.count { paid(it) > 0 } }
+    val unpaidCount: Int by lazy { billable.count { left(it) > 0 } }
+    val unpaidList: List<SubscriberE> by lazy { active.filter { left(it) > 0 }.sortedByDescending { left(it) } }
+    val monthPays: List<PaymentE> by lazy { pays.filter { it.month == month } }
+    /** Called in the background so that every number the first two tabs show is ready before the screen is drawn. */
+    fun warm() {
+        payStates.size; debtTotals.size; totalLeft; totalDue; cardPaid; totalCredit; totalAmps; net; paidCount; unpaidCount; unpaidList; monthPays
+        try { walletBalance } catch (e: Exception) { }
+    }
     /** When the wallet started following payments and expenses automatically (earlier ones are not counted). */
     val walletStart: Long get() = wallet.filter { it.type == "start" }.minOfOrNull { it.createdAt } ?: Long.MAX_VALUE
     /** Every wallet movement, newest first: manual moves, payments (by who collected them), expenses and settlements. */
@@ -324,7 +335,7 @@ fun OwnerShell(
     val emptyBook = remember { Book(emptyList(), emptyList(), emptyList(), currentMonth()) }
     val bookState = produceState(emptyBook, types, subs, pays, res, wallet, prices, manual, boards, fuses, removedAmps, month, creditNetOn) {
         kotlinx.coroutines.delay(80) // a burst of changes (one sync batch after another) builds it once
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Book(types, subs, pays, month, res, wallet, prices, manual, boards, fuses, removedAmps, creditNetOn).also { nb -> nb.payStates.size; nb.debtTotals.size } }
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Book(types, subs, pays, month, res, wallet, prices, manual, boards, fuses, removedAmps, creditNetOn).also { nb -> nb.warm() } }
     }
     val book = bookState.value
 
@@ -532,23 +543,23 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
             if (list.isEmpty()) Text("لا يوجد مشتركون بعد", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.fillMaxSize()) {
                 items(list, key = { it.id }) { s ->
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).border(0.5.dp, line).clickable { openId = s.id },
+                    Row(Modifier.fillMaxWidth().height(60.dp).border(0.5.dp, line).clickable { openId = s.id },
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(0.13f).fillMaxHeight().background((stateOf[s.id] ?: PayState.PAID).color), contentAlignment = Alignment.Center) {
-                            Text(s.serial.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(vertical = 14.dp))
+                            Text(s.serial.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, )
                         }
-                        Column(Modifier.weight(0.47f).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.weight(0.47f), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(s.name, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 color = if (isOff(s.note)) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
                             if (isOff(s.note)) Text("غير مفعل", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(s.amps.toString(), Modifier.weight(0.18f).padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        if (s.token.isNotEmpty()) Text("مشاركة", Modifier.weight(0.22f).clickable {
+                        Text(s.amps.toString(), Modifier.weight(0.18f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        if (s.token.isNotEmpty()) Text("مشاركة", Modifier.weight(0.22f).fillMaxHeight().clickable {
                             shareText(ctxA, "رابط كشف حسابك ودفعاتك: " + STATEMENT_URL + s.token)
-                        }.padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.primary,
+                        }.wrapContentHeight(Alignment.CenterVertically), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.primary,
                             fontSize = 13.sp, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
-                        else Text("—", Modifier.weight(0.22f).padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        else Text("—", Modifier.weight(0.22f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                 }
             }
@@ -639,8 +650,8 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
     var adjusting by remember { mutableStateOf<PaymentE?>(null) }
     val ctx = LocalContext.current
     var paying by remember { mutableStateOf<SubscriberE?>(null) }
-    val unpaid = remember(b, month) { b.active.filter { b.left(it) > 0 }.sortedByDescending { b.left(it) } }
-    val monthPays = remember(b, month) { b.pays.filter { it.month == month } }
+    val unpaid = b.unpaidList
+    val monthPays = b.monthPays
     val byId = b.subs.associateBy { it.id }
 
     Screen2("المستحقات") {

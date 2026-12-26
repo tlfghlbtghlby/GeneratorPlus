@@ -83,10 +83,9 @@ fun StatsTab(
         }
         return
     }
-    val billable = b.active.filter { b.due(it) > 0 }
-    val paidCount = billable.count { b.paid(it) > 0 }
-    val unpaidCount = billable.count { b.left(it) > 0 }
-    val total = billable.size.coerceAtLeast(1)
+    val paidCount = b.paidCount
+    val unpaidCount = b.unpaidCount
+    val total = b.billable.size.coerceAtLeast(1)
     val red = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFE57373) else Color(0xFFC0392B)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
