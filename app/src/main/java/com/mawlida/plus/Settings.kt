@@ -119,7 +119,7 @@ fun SettingsTab(
                 SRow("🧩", "الاشتراكات") { plans = "types" }
                 SRow("🔌", "ادارة البوردات") { plans = "boards" }
                 SRow("＄", "تسعيرة الأمبير") { plans = "prices" }
-                SRow("💼", "المحاسبون") { plans = "accountants" }
+                if (!Frozen.on) SRow("💼", "المحاسبون") { plans = "accountants" }
                 SRow("👛", "المحفظة") { wallet = true }
                 SRow("🗑", "سلة المحذوفات", last = true) { dlg = "bin" }
             }
@@ -153,11 +153,11 @@ fun SettingsTab(
             Column(Modifier.padding(12.dp)) { SyncCard(sync) }
             if (!limited) {
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                SRow("💾", "النسخ الاحتياطي والاستعادة") { page = "restore" }
+                if (!Frozen.on) SRow("💾", "النسخ الاحتياطي والاستعادة") { page = "restore" }
                 SRow("📜", "سجل الحركات") { page = "log" }
                 SRow("📱", "الجلسات") { page = "sessions" }
-                SRow("🧹", "تصفير رصيد جميع المشتركين", danger = true) { dlg = "zero" }
-                SRow("🗑", "حذف جميع بيانات التطبيق وتصفيره", danger = true, last = true) { dlg = "wipe" }
+                if (!Frozen.on) SRow("🧹", "تصفير رصيد جميع المشتركين", danger = true) { dlg = "zero" }
+                if (!Frozen.on) SRow("🗑", "حذف جميع بيانات التطبيق وتصفيره", danger = true, last = true) { dlg = "wipe" }
             }
         }
 
@@ -172,7 +172,7 @@ fun SettingsTab(
         Spacer(Modifier.height(20.dp))
         OutlinedButton(onRefresh, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp)) { Text("تحديث") }
         TextButton(onLogout, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
-        if (!limited) TextButton({ dlg = "delete" }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
+        if (!limited && !Frozen.on) TextButton({ dlg = "delete" }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
         Spacer(Modifier.height(24.dp))
     }
 

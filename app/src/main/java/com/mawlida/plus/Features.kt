@@ -265,10 +265,10 @@ fun OwnerShell(
     val limited = accOwner != null
     val db = remember(api.userId, limited) { AppDb.open(ctx, (api.userId ?: "local") + if (limited) "_acc" else "") }
     DisposableEffect(db) { onDispose { db.close() } }
-    val dao = db.dao()
+    val dao = remember(db) { Frozen.wrap(ctx, db.dao()) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(api.userId, limited) {
-        if (!limited && api.userId != null) {
+        if (!limited && api.userId != null && !Frozen.on) {
             AutoBackup.setOwner(ctx, api.userId!!); AutoBackup.schedule(ctx)
             try { OldPay.setMonths(ctx, api.myRetention().months) } catch (e: Exception) { }
         }
@@ -372,6 +372,7 @@ fun OwnerShell(
     val items = shown.map { it.second }
     val curTab = shown.getOrNull(tab)?.first ?: 0
     Scaffold(
+        topBar = { LicenseBanner(s.license, s.settings) },
         bottomBar = {
           Column {
             NavigationBar {
@@ -386,9 +387,9 @@ fun OwnerShell(
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (curTab) {
                 0 -> StatsTab(s, book, month, { month = it }, limited, alerts,
-                    dues = { DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited) },
+                    dues = { DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited && !Frozen.on) },
                     wallet = { if (Me.can("wallet")) WalletPage(book, dao, scope) })
-                1 -> SubscribersTab(book, dao, scope, readOnly = limited, canAdd = !limited || Me.can("boardsmgr"))
+                1 -> SubscribersTab(book, dao, scope, readOnly = limited || Frozen.on, canAdd = !Frozen.on && (!limited || Me.can("boardsmgr")))
                 3 -> FinanceTab(book, month, { month = it }, dao, scope)
                 else -> SettingsTab(api, s, mode, onMode, onRefresh, onLogout, limited, book, dao, scope, sync)
             }
@@ -931,4 +932,25 @@ fun installTime(c: android.content.Context): Long =
 fun CompanyLogo(size: Dp = 52.dp) {
     Image(painterResource(R.drawable.company_logo), contentDescription = "شركة الفكر الحديث",
         modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)))
+}
+
+
+/** شريط التنبيه: قبل 10 أيام من الانتهاء، ثم بعد الانتهاء (تصفح فقط) مع زر واتساب للتجديد. */
+@Composable
+fun LicenseBanner(l: License, settings: RemoteSettings) {
+    val ctx = LocalContext.current
+    val left = l.daysLeft()
+    val frozen = Frozen.on
+    if (!frozen && left > 10) return
+    val wa = whatsappUrl(settings)
+    val bg = if (frozen) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer
+    val fg = if (frozen) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer
+    Row(Modifier.fillMaxWidth().background(bg).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (frozen) "انتهى اشتراكك. التطبيق للتصفح فقط، تواصل معنا للتجديد."
+             else "يتبقى $left يوم على انتهاء الاشتراك. تواصل معنا للتسديد.",
+            Modifier.weight(1f), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        if (wa.isNotEmpty()) Button({ openLink(ctx, wa) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp), shape = RoundedCornerShape(14.dp)) {
+            Text("واتساب", fontSize = 12.sp)
+        }
+    }
 }

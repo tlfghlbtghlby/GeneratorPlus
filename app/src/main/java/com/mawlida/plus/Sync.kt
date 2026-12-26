@@ -158,7 +158,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
     fun stop() { paused = true; cancelled = true }
 
     suspend fun run(force: Boolean = false) {
-        if (api.userId == null) return
+        if (api.userId == null || Frozen.on) return
         if (force) paused = false else if (paused) return
         if (!mutex.tryLock()) return
         cancelled = false

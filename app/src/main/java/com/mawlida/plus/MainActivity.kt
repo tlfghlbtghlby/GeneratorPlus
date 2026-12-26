@@ -167,7 +167,7 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 return
             }
             // For an accountant this is the owner's license (read-only), so the accountant follows the owner's subscription.
-            if (!license.isValid()) { screen = Screen.Locked(settings); return }
+            Frozen.on = !license.isValid()   // انتهى الاشتراك: يبقى الحساب للتصفح فقط
             val profile = if (offline) api.cachedProfile() else try { api.myProfile().also { api.cacheProfile(it) } } catch (e: ApiException) { api.cachedProfile() }
             screen = Screen.Home(profile, license, settings)
             scope.launch {
