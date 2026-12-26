@@ -14,6 +14,7 @@ import { PlansPage } from './plans'
 import { RecycleDialog } from './finance'
 import { WalletSection } from './wallet'
 import { useApp } from './ctx'
+import { Frozen } from '../lib/frozen'
 
 export function whatsappUrl(s: RemoteSettings) {
   const d = s.whatsappNumber.replace(/\D/g, '')
@@ -265,7 +266,7 @@ export function SettingsTab({ onToggleTheme }: { onToggleTheme: () => void }) {
           <SRow icon="🧩" title="الاشتراكات" onClick={() => setPlans('types')} />
           <SRow icon="🔌" title="ادارة البوردات" onClick={() => setPlans('boards')} />
           <SRow icon="＄" title="تسعيرة الأمبير" onClick={() => setPlans('prices')} />
-          <SRow icon="💼" title="المحاسبون" onClick={() => setPlans('accountants')} />
+          {!Frozen.on && <SRow icon="💼" title="المحاسبون" onClick={() => setPlans('accountants')} />}
           <SRow icon="👛" title="المحفظة" onClick={() => setWallet(true)} />
           <SRow icon="🗑" title="سلة المحذوفات" last onClick={() => setDlg('bin')} />
         </SGroup>
@@ -282,11 +283,11 @@ export function SettingsTab({ onToggleTheme }: { onToggleTheme: () => void }) {
         <div style={{ padding: 12 }}><SyncCard /></div>
         {!limited && <>
           <div className="divider" />
-          <SRow icon="💾" title="النسخ الاحتياطي والاستعادة" onClick={() => setPage('restore')} />
+          {!Frozen.on && <SRow icon="💾" title="النسخ الاحتياطي والاستعادة" onClick={() => setPage('restore')} />}
           <SRow icon="📜" title="سجل الحركات" onClick={() => setPage('log')} />
           <SRow icon="📱" title="الجلسات" onClick={() => setPage('sessions')} />
-          <SRow icon="🧹" title="تصفير رصيد جميع المشتركين" danger onClick={() => setDlg('zero')} />
-          <SRow icon="🗑" title="حذف جميع بيانات التطبيق وتصفيره" danger last onClick={() => setDlg('wipe')} /></>}
+          {!Frozen.on && <SRow icon="🧹" title="تصفير رصيد جميع المشتركين" danger onClick={() => setDlg('zero')} />}
+          {!Frozen.on && <SRow icon="🗑" title="حذف جميع بيانات التطبيق وتصفيره" danger last onClick={() => setDlg('wipe')} />}</>}
       </SGroup>
       <SGroup title="أخرى">
         <SRow icon="🌙" title="المظهر" value={mode === 'system' ? 'ثيم الجهاز' : mode === 'light' ? 'فاتح' : 'داكن'} onClick={() => setDlg('theme')} />
@@ -298,7 +299,7 @@ export function SettingsTab({ onToggleTheme }: { onToggleTheme: () => void }) {
       <div className="col gap8" style={{ marginTop: 20 }}>
         <Btn kind="out" full onClick={onRefresh} style={{ borderRadius: 16, minHeight: 50 }}>تحديث</Btn>
         <Btn kind="text" full onClick={onLogout}>تسجيل الخروج</Btn>
-        {!limited && <Btn kind="text danger" full onClick={() => setDlg('delete')}>حذف الحساب نهائياً</Btn>}
+        {!limited && !Frozen.on && <Btn kind="text danger" full onClick={() => setDlg('delete')}>حذف الحساب نهائياً</Btn>}
       </div>
       {genSheet && <GeneratorNameSheet onClose={() => setGenSheet(false)} />}
       {dlg === 'bin' && <RecycleDialog onClose={() => setDlg('')} />}

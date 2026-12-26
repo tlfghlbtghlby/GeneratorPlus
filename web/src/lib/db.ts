@@ -1,6 +1,7 @@
 import Dexie, { Table, liveQuery } from 'dexie'
 import { useEffect, useState } from 'react'
 import { AmpPriceE, BoardE, DebtE, FuseE, OpsE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE } from './types'
+import { Frozen, FrozenError } from './frozen'
 
 export const TABLES = ['sub_types', 'subscribers', 'payments', 'resources', 'ops_entries', 'wallet_entries', 'amp_prices', 'manual_debts', 'boards', 'fuses'] as const
 export type TName = (typeof TABLES)[number]
@@ -22,6 +23,11 @@ export const db = () => cur!
 export function openDb(userId: string, limited: boolean) {
   cur?.close()
   cur = new AppDb('gp_' + userId + (limited ? '_acc' : ''))
+  for (const t of TABLES) {
+    const tb = cur.tbl(t)
+    const block = () => { if (Frozen.on) throw new FrozenError() }
+    tb.hook('creating', block); tb.hook('updating', block); tb.hook('deleting', block)
+  }
   return cur
 }
 

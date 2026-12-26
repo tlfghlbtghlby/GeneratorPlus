@@ -17,6 +17,8 @@ import { SubscribersTab } from './ui/subscribers'
 import { StatsTab, opsAlerts } from './ui/stats'
 import { FinanceTab } from './ui/finance'
 import { SettingsTab } from './ui/settings'
+import { Frozen } from './lib/frozen'
+import { whatsappUrl } from './ui/settings'
 
 type Screen = { k: 'loading' } | { k: 'saved' } | { k: 'auth'; msg: string } | { k: 'maint' } | { k: 'locked'; settings: RemoteSettings } | { k: 'home'; profile: Profile | null; license: License; settings: RemoteSettings; acc: string | null }
 const EMPTY: RemoteSettings = { whatsappNumber: '', whatsappLink: '', telegramLink: '', supportLink: '', websiteLink: '', notice: '', maintenance: false }
@@ -45,7 +47,7 @@ export default function App() {
       if (online) { api.logout(); setScr({ k: 'auth', msg: 'هذا الحساب غير مخصص لهذا التطبيق' }); return }
       setScr({ k: 'auth', msg: '' }); return
     }
-    if (!licValid(license)) { setScr({ k: 'locked', settings }); return }
+    Frozen.on = !licValid(license)   // انتهى الاشتراك: يبقى الحساب للتصفح فقط
     let profile: Profile | null = null
     try { profile = await api.myProfile(); api.cacheProfile(profile) } catch { profile = api.cachedProfile() }
     api.loadSavedPerms()
@@ -150,8 +152,9 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
   return (
     <Ctx.Provider value={ctx}>
       <div className="col" style={{ flex: 1, minHeight: 0 }}>
+        <LicenseBanner license={license} settings={settings} />
         <div className="col" style={{ flex: 1, minHeight: 0, position: 'relative' }}>
-          {cur === 0 && <SubscribersTab readOnly={limited && !Me.can('pay')} canAdd={!limited || Me.can('boardsmgr')} />}
+          {cur === 0 && <SubscribersTab readOnly={Frozen.on || (limited && !Me.can('pay'))} canAdd={!Frozen.on && (!limited || Me.can('boardsmgr'))} />}
           {cur === 1 && <StatsTab alerts={alerts} />}
           {cur === 2 && <FinanceTab />}
           {cur === 3 && <SettingsTab onToggleTheme={onTheme} />}
@@ -160,4 +163,15 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
       </div>
     </Ctx.Provider>
   )
+}
+
+/** شريط التنبيه: قبل 10 أيام من الانتهاء، ثم بعد الانتهاء (تصفح فقط) مع زر واتساب للتجديد. */
+function LicenseBanner({ license, settings }: { license: License; settings: RemoteSettings }) {
+  const left = license.expiresAt <= Date.now() ? 0 : Math.ceil((license.expiresAt - Date.now()) / 86400000)
+  if (!Frozen.on && left > 10) return null
+  const wa = whatsappUrl(settings)
+  return <div className="row gap8" style={{ alignItems: 'center', padding: '6px 12px', background: Frozen.on ? 'var(--errc, #fdecea)' : 'var(--warnc, #fff4d6)', color: Frozen.on ? '#8a1c10' : '#6b4e00', fontSize: 13, fontWeight: 700, flex: 'none' }}>
+    <span style={{ flex: 1 }}>{Frozen.on ? 'انتهى اشتراكك. التطبيق للتصفح فقط، تواصل معنا للتجديد.' : `يتبقى ${left} يوم على انتهاء الاشتراك. تواصل معنا للتسديد.`}</span>
+    {wa && <a className="btn" href={wa} target="_blank" rel="noreferrer" style={{ padding: '2px 12px', fontSize: 12 }}>واتساب</a>}
+  </div>
 }

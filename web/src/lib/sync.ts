@@ -2,6 +2,7 @@ import { api, ApiException, isOffline } from './api'
 import { db, dropClean, resetAttempts, put } from './db'
 import type { TName } from './db'
 import { AmpPriceE, BoardE, DebtE, FuseE, OpsE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE } from './types'
+import { Frozen } from './frozen'
 
 export interface SyncState { running: boolean; lastOk: number; error: string; phase?: 'down' | 'up'; pct?: number; detail?: string }
 const MAX_TRIES = 5, OVERLAP_MS = 120_000, PAGE = 500
@@ -68,7 +69,7 @@ export class SyncEngine {
   }
 
   async run(force = false) {
-    if (!api.userId || this.busy) return
+    if (!api.userId || this.busy || Frozen.on) return
     if (force) this.paused = false
     else if (this.paused) return
     this.busy = true; this.cancelled = false

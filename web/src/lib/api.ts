@@ -1,4 +1,5 @@
 import { ACC_PERMS, License, Note, Profile, RemoteSettings } from './types'
+import { Frozen } from './frozen'
 
 export const SUPABASE_URL = 'https://xooigohbmeuparymfuaq.supabase.co'
 // Public client key (the same one the Android app ships with); it only works under each user's own permissions.
@@ -12,7 +13,7 @@ type Listener = () => void
 export const Me = {
   id: '', owner: '', accountant: false,
   perms: new Set<string>(), boardIds: new Set<string>(), names: {} as Record<string, string>,
-  can(k: string) { return !this.accountant || this.perms.has(k) },
+  can(k: string) { return !(Frozen.on && Frozen.WRITE_KEYS.has(k)) && (!this.accountant || this.perms.has(k)) },
   _l: new Set<Listener>(),
   on(f: Listener) { this._l.add(f); return () => { this._l.delete(f) } },
   emit() { this._l.forEach(f => f()) },
