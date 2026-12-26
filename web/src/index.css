@@ -172,3 +172,8 @@ hr.divider { border: 0 }
 
 /* long lists: the browser only draws the rows that are on screen */
 .srow { content-visibility: auto; contain-intrinsic-size: auto 52px }
+
+/* انتقال ناعم بين التبويبات: تلاشي مع انزلاق وتكبير خفيف، يغطي زمن تجهيز الواجهة */
+@keyframes tabin { from { opacity: 0; transform: translateX(calc(var(--d, 1) * 26px)) scale(.975) } }
+.tabin { animation: tabin .3s cubic-bezier(.2, .8, .2, 1) both }
+@media (prefers-reduced-motion: reduce) { .tabin { animation: none } }

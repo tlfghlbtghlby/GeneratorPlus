@@ -149,15 +149,20 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
   if (!limited || Me.can('resources')) tabs.push(['🛠', 'الموارد', 2])
   tabs.push(['⚙️', 'الإعدادات', 3])
   const cur = tabs.some(t => t[2] === tab) ? tab : 0
+  const prevTab = useRef(cur)
+  const dir = cur >= prevTab.current ? 1 : -1
+  useEffect(() => { prevTab.current = cur }, [cur])
   return (
     <Ctx.Provider value={ctx}>
       <div className="col" style={{ flex: 1, minHeight: 0 }}>
         <LicenseBanner license={license} settings={settings} />
         <div className="col" style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          <div key={cur} className="col tabin" style={{ flex: 1, minHeight: 0, ['--d' as any]: dir }}>
           {cur === 0 && <SubscribersTab readOnly={Frozen.on || (limited && !Me.can('pay'))} canAdd={!Frozen.on && (!limited || Me.can('boardsmgr'))} />}
           {cur === 1 && <StatsTab alerts={alerts} />}
           {cur === 2 && <FinanceTab />}
           {cur === 3 && <SettingsTab onToggleTheme={onTheme} />}
+          </div>
         </div>
         <nav className="nav">{tabs.map(([i, l, k]) => <button key={k} className={cur === k ? 'on' : ''} onClick={() => setTab(k)}><span className="i">{i}</span>{l}</button>)}</nav>
       </div>
