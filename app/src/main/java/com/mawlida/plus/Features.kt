@@ -1,5 +1,8 @@
 package com.mawlida.plus
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.res.painterResource
@@ -386,13 +389,25 @@ fun OwnerShell(
         }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (curTab) {
-                0 -> StatsTab(s, book, month, { month = it }, limited, alerts,
-                    dues = { DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited && !Frozen.on) },
-                    wallet = { if (Me.can("wallet")) WalletPage(book, dao, scope) })
-                1 -> SubscribersTab(book, dao, scope, readOnly = limited || Frozen.on, canAdd = !Frozen.on && (!limited || Me.can("boardsmgr")))
-                3 -> FinanceTab(book, month, { month = it }, dao, scope)
-                else -> SettingsTab(api, s, mode, onMode, onRefresh, onLogout, limited, book, dao, scope, sync)
+            // انتقال ناعم بين الواجهات: تلاشي مع انزلاق خفيف باتجاه التبويب الجديد، يغطي زمن تجهيز الواجهة
+            AnimatedContent(
+                targetState = curTab,
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (fadeIn(tween(240, delayMillis = 70)) + slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { dir * it / 10 } +
+                        scaleIn(tween(300, easing = FastOutSlowInEasing), initialScale = 0.97f)) togetherWith
+                        (fadeOut(tween(110)) + slideOutHorizontally(tween(200)) { -dir * it / 14 })
+                },
+                label = "tabs"
+            ) { t ->
+                when (t) {
+                    0 -> StatsTab(s, book, month, { month = it }, limited, alerts,
+                        dues = { DuesTab(book, month, { month = it }, dao, scope, canDelete = !limited && !Frozen.on) },
+                        wallet = { if (Me.can("wallet")) WalletPage(book, dao, scope) })
+                    1 -> SubscribersTab(book, dao, scope, readOnly = limited || Frozen.on, canAdd = !Frozen.on && (!limited || Me.can("boardsmgr")))
+                    3 -> FinanceTab(book, month, { month = it }, dao, scope)
+                    else -> SettingsTab(api, s, mode, onMode, onRefresh, onLogout, limited, book, dao, scope, sync)
+                }
             }
         }
     }
