@@ -88,8 +88,14 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         if (requestCode == SAVE_BACKUP_CODE && resultCode == RESULT_OK) data?.data?.let { FilePick.save?.invoke(it) }
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        IncomingFile.from(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) IncomingFile.from(intent)
         // Keep the reason of any crash so it can be shown on the next start (helps fix problems quickly).
         val crashPrefs = getSharedPreferences("gp_crash", MODE_PRIVATE)
         val oldHandler = Thread.getDefaultUncaughtExceptionHandler()

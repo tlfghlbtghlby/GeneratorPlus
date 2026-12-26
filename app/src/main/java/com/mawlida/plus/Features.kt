@@ -371,6 +371,7 @@ fun OwnerShell(
     val shown = if (limited) all.filter { (it.first != 3 || Me.can("resources")) && (it.first != 0 || Me.can("stats")) } else all
     val items = shown.map { it.second }
     val curTab = shown.getOrNull(tab)?.first ?: 0
+    if (!limited) IncomingImport(dao)
     Scaffold(
         topBar = { LicenseBanner(s.license, s.settings) },
         bottomBar = {
