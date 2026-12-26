@@ -6,7 +6,7 @@ import { ActLog, lp, reminderText } from '../lib/prefs'
 import { STATEMENT_URL, multiReceiptText, receiptText } from '../lib/receipt'
 import { CREDIT_MARK, CREDIT_OUT, DebtE, DebtRow, Note, PaymentE, SubscriberE, WAIVE_MARK, autoFrom, creditSigned, isOff, isWaive, plainNote, withOff } from '../lib/types'
 import { PHONE_RULE, money, monthLabel, phoneLen, uuid, waLink, ymd } from '../lib/util'
-import { ActionCard, Btn, Card, Check, DateSelects, Dialog, Empty, Field, PageTop, Sheet, guard, toast } from './kit'
+import { ActionCard, Btn, Card, Check, DateSelects, Dialog, Empty, Field, PageTop, Sheet, guard, toast, useChunk } from './kit'
 import { InfoRow, PAY_STATES, PayStateKey, copyText, openLink, payState, shareText } from './common'
 import { AdjustPayDialog, MultiPaySheet, PaymentSheet, QrSheet, ReceiptSheet, recordPayment } from './pay'
 import { useApp } from './ctx'
@@ -50,6 +50,7 @@ export function SubscribersTab({ readOnly, canAdd }: { readOnly: boolean; canAdd
     }
     l = [...l].sort(cmp); return view.desc ? l.reverse() : l
   }, [b, q, view, stateOf, debtOf, boardName])
+  const ch = useChunk(list, 40, q + JSON.stringify(view))
 
   if (openId && b.subs.some(s => s.id === openId)) return <SubscriberPage id={openId} readOnly={readOnly} onBack={() => setOpenId(null)} />
   if (adding) return <SubscriberForm cur={null} onClose={() => setAdding(false)} />
@@ -93,7 +94,7 @@ export function SubscribersTab({ readOnly, canAdd }: { readOnly: boolean; canAdd
         </div>
         <div className="scroll">
           {list.length === 0 && <Empty>لا يوجد مشتركون بعد</Empty>}
-          {list.map(s => (
+          {ch.items.map(s => (
             <div key={s.id} className="row srow" style={{ borderTop: '.5px solid color-mix(in srgb, var(--outline) 50%, transparent)', textAlign: 'center', cursor: 'pointer', alignItems: 'stretch' }} onClick={() => setOpenId(s.id)}>
               <div className="center" style={{ flex: .13, background: PAY_STATES[stateOf[s.id] ?? 'PAID'].color, color: '#fff', fontWeight: 700, fontSize: '.9375rem', padding: '14px 0', display: 'flex' }}>{s.serial}</div>
               <div className="ell" style={{ flex: .47, padding: '14px 4px', ...(isOff(s) ? { color: 'var(--on-surface-variant, #5F6368)' } : {}) }}>{s.name}{isOff(s) && <div style={{ fontSize: '.6875rem', fontWeight: 700 }}>غير مفعل</div>}</div>
@@ -103,6 +104,7 @@ export function SubscribersTab({ readOnly, canAdd }: { readOnly: boolean; canAdd
                 : <div style={{ flex: .22, padding: '14px 0' }}>—</div>}
             </div>
           ))}
+          {ch.more}
         </div>
       </div>
       {canAdd && <Btn kind="round" full onClick={() => setAdding(true)}>إضافة مشترك</Btn>}

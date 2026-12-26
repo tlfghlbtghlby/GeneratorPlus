@@ -3,7 +3,7 @@ import { put, softDelete, touch } from '../lib/db'
 import { ActLog } from '../lib/prefs'
 import { AmpPriceE, SubTypeE } from '../lib/types'
 import { currentMonth, money, uuid } from '../lib/util'
-import { ActionCard, Btn, Check, Field, PageTop, Select, Sheet, guard, toast } from './kit'
+import { ActionCard, Btn, Check, Field, PageTop, Select, Sheet, guard, toast, useChunk } from './kit'
 import { SubscriberForm } from './subscribers'
 import { useApp } from './ctx'
 
@@ -122,6 +122,7 @@ function MoveView({ cur, onBack }: { cur: SubTypeE; onBack: () => void }) {
   const { book: b } = useApp()
   const [q, setQ] = useState(''), [picked, setPicked] = useState<string[]>([]), [target, setTarget] = useState('')
   const list = b.subs.filter(s => s.typeId === cur.id && (!q.trim() || s.name.toLowerCase().includes(q.toLowerCase()) || String(s.serial) === q.trim()))
+  const ch = useChunk(list, 40, q)
   const tt = b.types.find(t => t.id === target)
   return (
     <div className="page"><PageTop title="نقل المشتركين" onBack={onBack} />
@@ -130,9 +131,10 @@ function MoveView({ cur, onBack }: { cur: SubTypeE; onBack: () => void }) {
       <div className="row" style={{ padding: '8px 0' }}><Btn kind="text" onClick={() => setPicked(picked.length === list.length ? [] : list.map(s => s.id))}>اختيار الكل</Btn><div className="sp" /><b>{picked.length} محدد</b></div>
       <hr className="divider" style={{ margin: 0 }} />
       <div className="scroll" style={{ flex: 1 }}>
-        {list.map(s => (
+        {ch.items.map(s => (
           <div key={s.id} className="row gap8" style={{ padding: '10px 0', borderBottom: '1px solid color-mix(in srgb, var(--outline) 30%, transparent)', cursor: 'pointer' }} onClick={() => setPicked(picked.includes(s.id) ? picked.filter(x => x !== s.id) : [...picked, s.id])}>
             <span className={`box ${picked.includes(s.id) ? 'on' : ''}`} /><b>#{s.serial}</b><span className="w1">{s.name}</span><span>{s.amps} أمبير</span></div>))}
+        {ch.more}
       </div>
       <Select value={target} onChange={setTarget} options={[['', 'اختر الاشتراك الذي سينقلون إليه'], ...b.types.filter(t => t.id !== cur.id).map(t => [t.id, 'نقل إلى: ' + t.name] as [string, string])]} />
       <div className="foot"><Btn kind="round" full disabled={!picked.length || !tt} onClick={async () => {

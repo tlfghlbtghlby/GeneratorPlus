@@ -4,7 +4,7 @@ import { ActLog } from '../lib/prefs'
 import { printText } from '../lib/receipt'
 import { BoardE, FuseE } from '../lib/types'
 import { uuid } from '../lib/util'
-import { ActionCard, Btn, Card, Check, Field, PageTop, Sheet, Select, guard, toast } from './kit'
+import { ActionCard, Btn, Card, Check, Field, PageTop, Sheet, Select, guard, toast, useChunk } from './kit'
 import { SubscriberForm } from './subscribers'
 import { useApp } from './ctx'
 
@@ -108,16 +108,18 @@ function ImportView({ boardId, boardName, onBack }: { boardId: string; boardName
   const { book: b } = useApp()
   const [sel, setSel] = useState<string[]>([]), [q, setQ] = useState('')
   const cand = b.subs.filter(s => s.boardId !== boardId && (!q.trim() || s.name.includes(q.trim()) || String(s.serial) === q.trim()))
+  const ch = useChunk(cand, 40, q)
   return (
     <div className="page">
       <PageTop title="استيراد المشتركين" onBack={onBack} />
       <Field label="" value={q} onChange={setQ} placeholder="بحث" />
       <div className="row"><span className="w1" style={{ padding: 8 }}>{sel.length} محدد</span><Btn kind="text" onClick={() => setSel(sel.length === cand.length ? [] : cand.map(s => s.id))}>تحديد الكل</Btn></div>
       <div className="scroll">
-        {cand.map(s => <Card key={s.id} v style={{ borderRadius: 16, padding: '4px 6px' }}>
+        {ch.items.map(s => <Card key={s.id} v style={{ borderRadius: 16, padding: '4px 6px' }}>
           <div className="row gap6" style={{ cursor: 'pointer' }} onClick={() => setSel(sel.includes(s.id) ? sel.filter(x => x !== s.id) : [...sel, s.id])}>
             <span className={`box ${sel.includes(s.id) ? 'on' : ''}`} />
             <div className="w1"><b>{s.serial}. {s.name}</b>{b.boards.find(x => x.id === s.boardId) && <div className="sub small">حالياً: {b.boards.find(x => x.id === s.boardId)!.name}</div>}</div></div></Card>)}
+        {ch.more}
       </div>
       <div className="foot"><Btn kind="round" full disabled={sel.length === 0} onClick={async () => { await assignBoard(boardId, sel); ActLog.add(`نقل ${sel.length} مشترك إلى ${boardName}`); onBack() }}>{`استيراد (${sel.length})`}</Btn></div>
     </div>)

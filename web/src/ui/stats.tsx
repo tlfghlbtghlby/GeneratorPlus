@@ -7,7 +7,7 @@ import { OldPay } from '../lib/oldpay'
 import { receiptText, printText, STATEMENT_URL } from '../lib/receipt'
 import { OpsE, PaymentE, SubscriberE } from '../lib/types'
 import { money, monthLabel, monthKeyOf, shiftMonth, waLink } from '../lib/util'
-import { Btn, Card, Dialog, Empty, guard, toast } from './kit'
+import { Btn, Card, Dialog, Empty, guard, toast, useChunk } from './kit'
 import { BigCard, Donut, MonthBar, StatCard, openLink, shareText } from './common'
 import { AdjustPayDialog, PaymentSheet, recordPayment } from './pay'
 import { useApp } from './ctx'
@@ -92,11 +92,12 @@ export function StatsTab({ alerts }: { alerts: string[] }) {
 function CreditList() {
   const { book: b } = useApp()
   const rows = b.subs.map(s => [s, b.creditOf(s)] as [SubscriberE, number]).filter(r => r[1] > 0).sort((x, y) => y[1] - x[1])
+  const ch = useChunk(rows, 40)
   return (
     <div className="page"><h2 style={{ margin: '0 0 12px' }}>المشتركون أصحاب الرصيد</h2>
       <div className="scroll">
         {rows.length === 0 ? <div className="col center" style={{ padding: 40, gap: 12 }}><div style={{ fontSize: '3.5rem' }}>📭</div><b style={{ fontSize: '1.125rem' }}>لا يوجد أي بيانات لعرضها</b><span className="sub">لا توجد حركات رصيد.</span></div>
-          : rows.map(([s, x]) => <Card key={s.id} style={{ borderRadius: 16 }}><div className="row"><b className="w1">{s.serial}. {s.name}</b><b className="pri">{money(x)}</b></div></Card>)}
+          : <>{ch.items.map(([s, x]) => <Card key={s.id} style={{ borderRadius: 16 }}><div className="row"><b className="w1">{s.serial}. {s.name}</b><b className="pri">{money(x)}</b></div></Card>)}{ch.more}</>}
       </div></div>
   )
 }
@@ -122,6 +123,7 @@ export function DuesTab() {
   const [adjusting, setAdjusting] = useState<PaymentE | null>(null), [paying, setPaying] = useState<SubscriberE | null>(null)
   const unpaid = b.active.filter(s => b.left(s) > 0).sort((x, y) => b.left(y) - b.left(x))
   const monthPays = b.pays.filter(p => p.month === month)
+  const uch = useChunk(unpaid, 40, month), pch = useChunk(monthPays, 40, month)
   const byId = Object.fromEntries(b.subs.map(s => [s.id, s]))
   const canDelete = !limited
   return (
@@ -131,14 +133,15 @@ export function DuesTab() {
       <div className="scroll">
         <b>غير المسددين ({unpaid.length}) • {money(b.totalLeft)}</b>
         {unpaid.length === 0 && <div className="sub">لا توجد مبالغ متبقية لهذا الشهر</div>}
-        {unpaid.map(s => (
+        {uch.items.map(s => (
           <Card key={s.id} className={Me.can('pay') ? 'click' : ''} style={{ borderRadius: 16, padding: 14 }} onClick={() => { if (Me.can('pay')) setPaying(s) }}>
             <div className="row gap8"><div className="w1"><b>{s.serial}. {s.name}</b><div className="small sec">المتبقي {money(b.left(s))}</div></div>
               {s.phone.trim() && lp.waOn() && Me.can('wa') && <Btn kind="text" onClick={() => openLink(waLink(s.phone, reminderText(s.name, money(b.left(s)), monthLabel(month))))}>تذكير</Btn>}
               {Me.can('pay') && <Btn size="sm" onClick={() => setPaying(s)}>دفعة</Btn>}</div>
           </Card>))}
+        {uch.more}
         <b style={{ marginTop: 6 }}>دفعات الشهر ({monthPays.length}) • {money(b.totalPaid)}</b>
-        {monthPays.map(p => {
+        {pch.items.map(p => {
           const sub = byId[p.subscriberId]
           return (
             <Card key={p.id} v style={{ borderRadius: 16, padding: '6px 4px 6px 14px' }}>
@@ -152,6 +155,7 @@ export function DuesTab() {
               </div>
             </Card>)
         })}
+        {pch.more}
       </div>
       {adjusting && byId[adjusting.subscriberId] && <AdjustPayDialog p={adjusting} s={byId[adjusting.subscriberId]} onClose={() => setAdjusting(null)} />}
       {paying && <PaymentSheet s={paying} left={b.left(paying)} typeName={b.typeName(paying)} month={month} ampPrice={b.priceAt(paying.typeId, month)} onClose={() => setPaying(null)}

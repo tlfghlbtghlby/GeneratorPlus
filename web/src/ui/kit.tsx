@@ -170,3 +170,19 @@ export function DateSelects({ y, m, d, setY, setM, setD, years }: { y: number; m
     </div>
   )
 }
+
+/** تحميل تدريجي للقوائم الطويلة: يعرض أول دفعة ثم يزيد عند الاقتراب من نهاية التمرير */
+export function useChunk<T>(list: T[], step = 40, resetKey: string = ''): { items: T[]; more: ReactNode } {
+  const [n, setN] = useState(step)
+  useEffect(() => { setN(step) }, [resetKey, step])
+  const total = list.length
+  const sentinel = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = sentinel.current
+    if (!el || n >= total) return
+    const io = new IntersectionObserver(es => { if (es[0].isIntersecting) setN(x => x + step) }, { rootMargin: '700px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [n, total, step])
+  return { items: n >= total ? list : list.slice(0, n), more: n < total ? <div ref={sentinel} style={{ height: 1 }} /> : null }
+}

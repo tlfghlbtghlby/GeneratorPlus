@@ -4,7 +4,7 @@ import { dropRows, put, restore, softDelete, restoreFusesOf, TName } from '../li
 import { ActLog, lp } from '../lib/prefs'
 import { OpsE, ResourceE } from '../lib/types'
 import { money, uuid, ymd } from '../lib/util'
-import { Btn, Check, Dialog, Field, Card, guard, toast } from './kit'
+import { Btn, Check, Dialog, Field, Card, guard, toast, useChunk } from './kit'
 import { MonthBar, StatCard } from './common'
 import { OpsStats, num } from './stats'
 import { AmountDialog } from './wallet'
@@ -45,17 +45,19 @@ export function ResourcesSection({ only }: { only: string }) {
   const { book: b, month, setMonth } = useApp()
   const [adding, setAdding] = useState(false)
   const list = b.res.filter(r => r.month === month && r.kind === only)
+  const ch = useChunk(list, 40, month + only)
   return (
     <div className="col gap8">
       <MonthBar month={month} onChange={setMonth} />
       <b className="sec">إجمالي {kindLabel(only)}: {money(list.reduce((n, r) => n + r.amount, 0))}</b>
       <Btn full style={{ borderRadius: 14 }} onClick={() => setAdding(true)}>+ إضافة</Btn>
       {list.length === 0 && <div className="sub" style={{ padding: 16 }}>لا توجد مصروفات في هذا الشهر</div>}
-      {list.map(r => (
+      {ch.items.map(r => (
         <Card key={r.id} style={{ borderRadius: 16, padding: '8px 4px 8px 14px' }}>
           <div className="row"><div className="w1"><b>{kindLabel(r.kind)} • {money(r.amount)}</b>{r.note.trim() && <div className="sub small">{r.note}</div>}</div>
             <Btn kind="text danger" onClick={() => guard('حذف مصروف', async () => { await softDelete('resources', r.id); ActLog.add('حذف مصروف ' + money(r.amount)) })}>حذف</Btn></div>
         </Card>))}
+      {ch.more}
       {adding && <AmountDialog title="إضافة جديدة" kinds={KINDS.filter(k => k[0] === only)} onClose={() => setAdding(false)} onSave={async (kind, amount, note) => {
         const now = Date.now(); await put('resources', { id: uuid(), kind, amount, month, note, createdAt: now, ...rb(now) } as ResourceE); ActLog.add('إضافة مصروف ' + money(amount)); setAdding(false) }} />}
     </div>
@@ -65,6 +67,7 @@ export function ResourcesSection({ only }: { only: string }) {
 export function OpsSection() {
   const { data } = useApp()
   const ops = data.ops
+  const och = useChunk(ops, 40)
   const [interval, setIntervalV] = useState(lp.serviceInterval())
   const st = new OpsStats(ops, interval)
   const [dlg, setDlg] = useState('')
@@ -84,12 +87,13 @@ export function OpsSection() {
         <Btn kind="out" style={{ flex: 1, borderRadius: 14 }} onClick={() => setDlg('interval')}>موعد الصيانة</Btn></div>
       <b>السجل</b>
       {ops.length === 0 && <div className="sub">لا توجد سجلات بعد</div>}
-      {ops.map(o => (
+      {och.items.map(o => (
         <Card key={o.id} style={{ borderRadius: 14, padding: '6px 4px 6px 14px' }}>
           <div className="row"><div className="w1"><b>{o.kind === 'fuel_in' ? `تعبئة ${num(o.value)} لتر` : o.kind === 'fuel_out' ? `استهلاك ${num(o.value)} لتر` : o.kind === 'run' ? `تشغيل ${num(o.value)} ساعة` : 'صيانة'}</b>
             <div className="sub small">{ymd(o.createdAt).replace(/-/g, '/')}{o.note.trim() && o.kind !== 'service' ? ` • ${o.note}` : ''}</div></div>
             <Btn kind="text danger" onClick={() => guard('حذف سجل', async () => { await softDelete('ops_entries', o.id) })}>حذف</Btn></div>
         </Card>))}
+      {och.more}
       {dlg === 'interval' && <IntervalDlg v0={interval} onClose={() => setDlg('')} onSave={n => { lp.setServiceInterval(n); setIntervalV(n) }} />}
       {dlg && dlg !== 'interval' && <OpsDlg kind={dlg} onClose={() => setDlg('')} />}
     </div>
@@ -147,6 +151,7 @@ export function RecycleDialog({ onClose }: { onClose: () => void }) {
     } catch (e: any) { toast(e?.message ? String(e.message) : 'تعذر الحذف النهائي من السيرفر') }
     setBusy(false); sync.run(true)
   }
+  const rch = useChunk(rows, 40)
   return (
     <Dialog title="سلة المحذوفات" onClose={() => !busy && onClose()} actions={ask
       ? <><Btn kind="text danger" disabled={busy} onClick={erase}>{busy ? 'جاري الحذف…' : `حذف نهائي (${chosen.length})`}</Btn><Btn kind="text" disabled={busy} onClick={() => setAsk(false)}>رجوع</Btn></>
@@ -155,11 +160,12 @@ export function RecycleDialog({ onClose }: { onClose: () => void }) {
       : rows.length === 0 ? <div>السلة فارغة</div> : <>
         <div className="sub small">تُحذف العناصر نهائياً بعد 15 يوماً من حذفها.{owner ? ' ويمكنك حذفها الآن نهائياً بتحديدها.' : ''}</div>
         {owner && <Check label={allOn ? 'إلغاء تحديد الكل' : `تحديد الكل (${rows.length})`} checked={allOn} onChange={v => setSel(v ? new Set(rows.map(key)) : new Set())} bold />}
-        {rows.map(r => (
+        {rch.items.map(r => (
           <div key={key(r)} className="row">
             {owner && <input type="checkbox" checked={sel.has(key(r))} style={{ width: 22, height: 22, marginInlineEnd: 8 }} onChange={e => { const n = new Set(sel); e.target.checked ? n.add(key(r)) : n.delete(key(r)); setSel(n) }} />}
             <div className="w1"><b style={{ fontSize: '.875rem' }}>{r.title}</b>{r.sub.trim() && <div className="sub small">{r.sub}</div>}</div>
             <Btn kind="text" onClick={() => r.back()}>استعادة</Btn></div>))}
+        {rch.more}
       </>}
     </Dialog>
   )
