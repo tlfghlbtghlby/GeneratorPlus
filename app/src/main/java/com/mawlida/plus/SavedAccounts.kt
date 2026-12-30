@@ -92,8 +92,15 @@ object SavedAccounts {
     }
     /** The phone number an accountant typed to sign in, kept so that their circle can ask for the password only. */
     fun notePhone(c: Context, id: String, phone: String) { sp(c).edit().putString("ph_$id", phone).apply() }
-    fun removeGen(c: Context, owner: String) = save(c, all(c).filter { it.owner != owner })
-    fun removeAcc(c: Context, owner: String, id: String) = save(c, all(c).map { g -> if (g.owner == owner) SavedGen(g.owner, g.name, g.gov, g.area, g.who, g.accs.filter { it.id != id }) else g })
+    fun removeGen(c: Context, owner: String) {
+        val e = sp(c).edit(); all(c).filter { it.owner == owner }.forEach { g -> g.accs.forEach { a -> e.remove("ph_${a.id}") } }; e.apply()
+        save(c, all(c).filter { it.owner != owner })
+    }
+    fun removeAcc(c: Context, owner: String, id: String) {
+        sp(c).edit().remove("ph_$id").apply()
+        removeAccKeepPhone(c, owner, id)
+    }
+    private fun removeAccKeepPhone(c: Context, owner: String, id: String) = save(c, all(c).map { g -> if (g.owner == owner) SavedGen(g.owner, g.name, g.gov, g.area, g.who, g.accs.filter { it.id != id }) else g })
     private fun SavedAcc.copy2(phone: String) = SavedAcc(id, name, phone)
 }
 

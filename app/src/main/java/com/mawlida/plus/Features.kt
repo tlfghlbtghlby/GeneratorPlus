@@ -46,7 +46,7 @@ fun monthKeyOf(millis: Long): String {
 fun currentMonth(): String = monthKeyOf(System.currentTimeMillis())
 
 fun shiftMonth(key: String, delta: Int): String {
-    val y = key.substring(0, 4).toInt(); val m = key.substring(5, 7).toInt() - 1 + delta
+    val y = key.take(4).toIntOrNull() ?: currentMonth().take(4).toInt(); val m = (key.drop(5).take(2).toIntOrNull() ?: 1) - 1 + delta
     val c = Calendar.getInstance().apply { clear(); set(y, 0, 1); add(Calendar.MONTH, m) }
     return monthKeyOf(c.timeInMillis)
 }
@@ -54,7 +54,15 @@ fun shiftMonth(key: String, delta: Int): String {
 private val MonthNames = listOf("كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران",
     "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول")
 
-fun monthLabel(key: String): String = key.substring(5, 7).toInt().toString() + "/" + key.substring(0, 4)
+private fun digitsAt(k: String, from: Int, to: Int) = k.length >= to && (from until to).all { k[it].isDigit() }
+/** "yyyy-MM" -> "M/yyyy". Text that does not have that shape (a damaged or foreign row) is shown as it is and never crashes a screen. */
+fun monthLabel(key: String): String =
+    if (digitsAt(key, 0, 4) && key.length >= 7 && key[4] == '-' && digitsAt(key, 5, 7)) key.substring(5, 7).toInt().toString() + "/" + key.substring(0, 4) else key
+/** "yyyy-MM-dd" -> "d/M/yyyy", "yyyy-MM" -> "M/yyyy", anything else as it is. */
+fun dayLabel(key: String): String =
+    if (digitsAt(key, 0, 4) && key.length >= 10 && key[4] == '-' && digitsAt(key, 5, 7) && key[7] == '-' && digitsAt(key, 8, 10))
+        key.substring(8, 10).toInt().toString() + "/" + key.substring(5, 7).toInt() + "/" + key.substring(0, 4)
+    else monthLabel(key)
 
 private fun newId() = UUID.randomUUID().toString()
 
@@ -111,7 +119,7 @@ class Book(
     private val subDues: Map<String, Pair<Long, Int>> = HashMap<String, Pair<Long, Int>>().also { m ->
         manual.forEach { d -> SUB_DUE_RE.find(d.note)?.let { r ->
             val k = d.subscriberId + "|" + d.date.take(7); val c = m[k]
-            m[k] = Pair((c?.first ?: 0L) + d.amount, (c?.second ?: 0) + r.groupValues[1].toInt())
+            m[k] = Pair((c?.first ?: 0L) + d.amount, (c?.second ?: 0) + (r.groupValues[1].toIntOrNull() ?: 0))
         } }
     }
     private val chargeCache = java.util.concurrent.ConcurrentHashMap<SubscriberE, List<DebtRow>>()
@@ -281,6 +289,7 @@ fun OwnerShell(
     DisposableEffect(db) { onDispose { db.close() } }
     val dao = remember(db) { Frozen.wrap(ctx, db.dao()) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(api.userId) { api.userId?.let { LocalPrefs.bindUser(ctx, it) } }
     LaunchedEffect(api.userId, limited) {
         if (!limited && api.userId != null && !Frozen.on) {
             AutoBackup.setOwner(ctx, api.userId!!); AutoBackup.schedule(ctx)
@@ -309,21 +318,40 @@ fun OwnerShell(
     }
     LaunchedEffect(api.userId) {
         var first = true
+        var tick = 0
         while (true) {
             try { if (api.pingDevice(first)) { onLogout(); return@LaunchedEffect } } catch (e: Exception) { }
             first = false
+            // An accountant's permissions are re-read as well: a narrowed grant, a stop or a removal by the owner takes effect on a running app.
+            val tk = ++tick
+            if (limited && tk % 5 == 0) {
+                try {
+                    val i = api.myAccountantInfo()
+                    if (i == null || !i.optBoolean("active", true)) { onLogout(); return@LaunchedEffect }
+                } catch (e: Exception) { }
+            }
+            // The subscription is re-read every few minutes: an expiry, a stop by the service owner or a renewal takes effect without restarting the app.
+            if (tk % 5 == 0) {
+                try { api.myLicense()?.let { api.cacheLicense(it); Frozen.on = !it.isValid() } }
+                catch (e: Exception) { api.cachedLicenseChecked()?.let { if (!it.isValid()) Frozen.on = true } }
+            } else api.noteTime()
             kotlinx.coroutines.delay(60_000)
         }
     }
 
     val types by dao.types().collectAsState(initial = emptyList())
     val allSubs by dao.subscribers().collectAsState(initial = emptyList())
-    val subs = if (Me.accountant && Me.boardIds.isNotEmpty()) allSubs.filter { it.boardId in Me.boardIds } else allSubs
-    val pays by dao.payments().collectAsState(initial = emptyList())
+    val boardScoped = Me.accountant && Me.boardIds.isNotEmpty()
+    val subs = remember(allSubs, boardScoped) { if (boardScoped) allSubs.filter { it.boardId in Me.boardIds } else allSubs }
+    val allPays by dao.payments().collectAsState(initial = emptyList())
     val res by dao.resources().collectAsState(initial = emptyList())
     val wallet by dao.wallet().collectAsState(initial = emptyList())
     val prices by dao.ampPrices().collectAsState(initial = emptyList())
-    val manual by dao.manualDebts().collectAsState(initial = emptyList())
+    val allManual by dao.manualDebts().collectAsState(initial = emptyList())
+    // A board-restricted accountant sees the payments and debts of the allowed subscribers only (the server enforces the same rule).
+    val scopeIds = remember(subs, boardScoped) { if (boardScoped) subs.mapTo(HashSet()) { it.id } else null }
+    val pays = remember(allPays, scopeIds) { if (scopeIds != null) allPays.filter { it.subscriberId in scopeIds } else allPays }
+    val manual = remember(allManual, scopeIds) { if (scopeIds != null) allManual.filter { it.subscriberId in scopeIds } else allManual }
     val boards by dao.boards().collectAsState(initial = emptyList())
     val fuses by dao.fuses().collectAsState(initial = emptyList())
     val removedAmps by dao.deletedAmps().collectAsState(initial = emptyList())
@@ -367,6 +395,13 @@ fun OwnerShell(
             listOf("عادي", "ذهبي", "تجاري").forEach { dao.put(SubTypeE(newId(), it, 0, now, null, true)) }
         }
         while (true) { kotlinx.coroutines.delay(300_000); if (LocalPrefs.autoSync(ctx)) sync.run() }
+    }
+    // An accountant whose permissions could not be read starts with none (never with a previous person's), and the read is retried.
+    LaunchedEffect(api.userId, accOwner) {
+        while (accOwner != null && Me.perms.isEmpty()) {
+            kotlinx.coroutines.delay(15_000)
+            try { api.myAccountantInfo() } catch (e: Exception) { }
+        }
     }
     // Any local change is sent shortly after it is saved.
     LaunchedEffect(dirty) { if (dirty > 0 && LocalPrefs.autoSync(ctx)) { kotlinx.coroutines.delay(800); sync.run() } }
@@ -595,6 +630,8 @@ fun SubscriberDialog(
     var note by remember { mutableStateOf(cur?.note ?: "") }
     var err by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
+    // An accountant without the 'phones' permission neither sees nor changes the number; the saved number is kept as it is.
+    val phoneVisible = cur == null || Me.can("phones")
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -602,7 +639,7 @@ fun SubscriberDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("الاسم") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' } }, label = { Text("الهاتف") },
+                if (phoneVisible) OutlinedTextField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' } }, label = { Text("الهاتف") },
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
                 OutlinedTextField(amps, { amps = it.filter { c -> c.isDigit() }.take(4) }, label = { Text("عدد الأمبيرات") },
@@ -617,7 +654,7 @@ fun SubscriberDialog(
                 }
                 OutlinedTextField(note, { note = it }, label = { Text("ملاحظة (اختياري)") }, modifier = Modifier.fillMaxWidth())
                 if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-                if (cur != null) TextButton({ confirmDelete = true }) { Text("حذف المشترك", color = MaterialTheme.colorScheme.error) }
+                if (cur != null && Me.can("manager")) TextButton({ confirmDelete = true }) { Text("حذف المشترك", color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
@@ -627,7 +664,7 @@ fun SubscriberDialog(
                     name.isBlank() -> err = "اكتب اسم المشترك"
                     a == null || a <= 0 -> err = "اكتب عدد الأمبيرات"
                     typeId.isEmpty() -> err = "اختر نوع الاشتراك"
-                    else -> onSave(name.trim(), phone.trim(), a, typeId, note.trim())
+                    else -> onSave(name.trim(), if (phoneVisible) phone.trim() else (cur?.phone ?: ""), a, typeId, note.trim())
                 }
             }) { Text("حفظ") }
         },
@@ -667,7 +704,7 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
                             Text("${s.serial}. ${s.name}", fontWeight = FontWeight.Bold)
                             Text("المتبقي ${money(b.left(s))}", fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
                         }
-                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && Me.can("wa")) TextButton({
+                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && Me.can("wa") && Me.can("phones")) TextButton({
                             openLink(ctx, waLink(s.phone, reminderText(ctx, s.name, money(b.left(s)), monthLabel(month))))
                         }) { Text("تذكير") }
                         if (Me.can("pay")) Button({ paying = s }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("دفعة") }
@@ -865,6 +902,7 @@ private class BinRow(val table: String, val id: String, val title: String, val s
 
 @Composable
 fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope, api: Api? = null, sync: SyncEngine? = null, onClose: () -> Unit) {
+    val ctxBin = androidx.compose.ui.platform.LocalContext.current
     val subs by dao.deletedSubscribers().collectAsState(initial = emptyList())
     val pays by dao.deletedPayments().collectAsState(initial = emptyList())
     val res by dao.deletedResources().collectAsState(initial = emptyList())
@@ -929,6 +967,7 @@ fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
         },
         confirmButton = {
             if (ask) TextButton({
+              guard(ctxBin, "حذف نهائي") {
                 busy = true; msg = ""
                 scope.launch {
                     try {
@@ -944,7 +983,8 @@ fun RecycleDialog(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScope
                     busy = false
                     sync!!.run(force = true)
                 }
-            }, enabled = !busy) { Text(if (busy) "جاري الحذف…" else "حذف نهائي (${chosen.size})", color = MaterialTheme.colorScheme.error) }
+              }
+            }, enabled = !busy && !Frozen.on) { Text(if (busy) "جاري الحذف…" else "حذف نهائي (${chosen.size})", color = MaterialTheme.colorScheme.error) }
             else TextButton(onClose) { Text("إغلاق") }
         }
     )

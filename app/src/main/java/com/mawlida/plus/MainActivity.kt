@@ -164,7 +164,7 @@ fun AppRoot(api: Api, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             if (settings.maintenance) { screen = Screen.Maintenance; return }
             var offline = false
             val license = try { api.myLicense()?.also { api.cacheLicense(it) } } catch (e: ApiException) {
-                api.cachedLicense()?.also { offline = true } ?: throw e
+                api.cachedLicenseChecked()?.also { offline = true } ?: throw e
             }
             if (license == null) {
                 api.logout()

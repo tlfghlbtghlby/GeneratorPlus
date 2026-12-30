@@ -37,6 +37,19 @@ import org.json.JSONObject
 /** Small per-device settings (never uploaded). */
 object LocalPrefs {
     private fun sp(c: Context) = c.getSharedPreferences("gp_local", Context.MODE_PRIVATE)
+    /**
+     * Values that belong to one account (its log, generator and accountant names, receipt texts) must never show up for another account
+     * that signs in on the same phone. The first account to use this phone keeps what it already has.
+     */
+    fun bindUser(c: Context, uid: String) {
+        if (uid.isEmpty()) return
+        val prev = sp(c).getString("bound_uid", "") ?: ""
+        val e = sp(c).edit()
+        if (prev.isNotEmpty() && prev != uid) {
+            listOf("act_log", "gen_name", "acc_name", "receipt_title", "receipt_footer", "wa_template", "wa_pay_template").forEach { e.remove(it) }
+        }
+        e.putString("bound_uid", uid).apply()
+    }
     const val DEFAULT_TEMPLATE = "السلام عليكم {الاسم}، نذكّرك بأن المتبقي عليك {المبلغ} عن شهر {الشهر}. شكراً لك."
     fun template(c: Context) = sp(c).getString("wa_template", DEFAULT_TEMPLATE) ?: DEFAULT_TEMPLATE
     fun setTemplate(c: Context, v: String) = sp(c).edit().putString("wa_template", v).apply()
@@ -515,8 +528,18 @@ fun AccountantsDialog(api: Api, dao: AppDao, book: Book, scope: CoroutineScope, 
     var tick by remember { mutableStateOf(0) }
     fun fmt(c: String) = c.chunked(4).joinToString("-")
     fun copyCode(c: String) {
-        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("code", c))
-        android.widget.Toast.makeText(ctx, "تم نسخ الرمز", android.widget.Toast.LENGTH_SHORT).show()
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = android.content.ClipData.newPlainText("code", c)
+        // The code opens an account: keep it out of clipboard previews and wipe it after 30 seconds if it is still there.
+        try { clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } } catch (e: Exception) { }
+        cm.setPrimaryClip(clip)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            try {
+                val cur = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+                if (cur == c) { if (android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(android.content.ClipData.newPlainText("", "")) }
+            } catch (e: Exception) { }
+        }, 30_000)
+        android.widget.Toast.makeText(ctx, "تم نسخ الرمز (يُمسح بعد نصف دقيقة)", android.widget.Toast.LENGTH_SHORT).show()
     }
     fun handIn(id: String) = book.walletRows(Me.owner).filter { it.acc == id }.sumOf { it.signed }
     fun load() = scope.launch {
@@ -667,4 +690,21 @@ suspend fun autoPrintReceipt(ctx: Context, b: Book, s: SubscriberE, amount: Long
         serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, month), debt = (b.debtTotal(s) - amount).coerceAtLeast(0)),
         qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
     android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
+}
+
+
+/** What is erased from this phone when the account is deleted (the cloud copy is handled by the service). */
+object AccountCleanup {
+    fun afterDelete(c: Context, uid: String) {
+        if (uid.isEmpty()) return
+        AutoBackup.stop(c)
+        for (n in listOf("gp_$uid.db", "gp_${uid}_acc.db")) try { c.applicationContext.deleteDatabase(n) } catch (_: Exception) { }
+        try { c.getSharedPreferences("gp_role", Context.MODE_PRIVATE).edit().remove("acc_$uid").apply() } catch (_: Exception) { }
+        try { SavedAccounts.removeGen(c, uid) } catch (_: Exception) { }
+        try {
+            c.getSharedPreferences("gp_local", Context.MODE_PRIVATE).edit()
+                .remove("act_log").remove("gen_name").remove("acc_name").remove("receipt_title").remove("receipt_footer")
+                .remove("wa_template").remove("wa_pay_template").remove("bound_uid").apply()
+        } catch (_: Exception) { }
+    }
 }

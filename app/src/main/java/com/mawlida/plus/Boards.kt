@@ -100,7 +100,7 @@ fun BoardsPage(b: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) 
                 }
                 Button({ view = "addsubfuse" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("إضافة مشترك", fontSize = 17.sp) }
                 Spacer(Modifier.height(10.dp))
-                OutlinedButton({
+                if (Me.can("manager")) OutlinedButton({
                     guard(ctx, "حذف فيز") {
                         scope.launch { val t = System.currentTimeMillis(); dao.clearFuse(fuse.id, t); dao.deleteFuse(fuse.id, t) }
                         ActLog.add(ctx, "حذف فيز ${fuse.name}"); view = "board"
@@ -128,7 +128,7 @@ fun BoardsPage(b: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) 
                         val txt = board.name + "\n" + "-".repeat(30) + "\n" + subs.joinToString("\n") { "${it.serial}. ${it.name} - ${it.amps}" }
                         scope.launch { android.widget.Toast.makeText(ctx, printText(ctx, txt), android.widget.Toast.LENGTH_SHORT).show() }
                     }) { Text("🖨", fontSize = 21.sp) }
-                    TextButton({
+                    if (Me.can("manager")) TextButton({
                         guard(ctx, "حذف بورد") {
                             scope.launch { val t = System.currentTimeMillis(); dao.clearBoard(board.id, t); dao.deleteFusesOf(board.id, t); dao.deleteBoard(board.id, t) }
                             ActLog.add(ctx, "حذف بورد ${board.name}"); view = "list"
@@ -136,7 +136,7 @@ fun BoardsPage(b: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) 
                     }) { Text("🗑", fontSize = 21.sp, color = MaterialTheme.colorScheme.error) }
                 })
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), singleLine = true, label = { Text("اسم البورد") },
-                    trailingIcon = if (name.trim() != board.name && name.isNotBlank()) ({
+                    trailingIcon = if (Me.can("manager") && name.trim() != board.name && name.isNotBlank()) ({
                         TextButton({ scope.launch { dao.put(board.copy(name = name.trim(), updatedAt = System.currentTimeMillis(), dirty = true, attempts = 0)) } }) { Text("حفظ") }
                     }) else null)
                 Text("الفيزات", Modifier.padding(top = 16.dp, bottom = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -148,7 +148,7 @@ fun BoardsPage(b: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Unit) 
                 }
                 OutlinedButton({ sheet = "fuse" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("اضافة فيز", fontSize = 17.sp) }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton({ view = "import" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("استيراد المشتركين", fontSize = 17.sp) }
+                if (Me.can("manager")) OutlinedButton({ view = "import" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("استيراد المشتركين", fontSize = 17.sp) }
                 Spacer(Modifier.height(8.dp))
                 Button({ view = "addsub" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) { Text("اضافة مشترك", fontSize = 17.sp) }
                 Spacer(Modifier.height(12.dp))

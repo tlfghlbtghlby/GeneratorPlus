@@ -278,7 +278,7 @@ object MoliImport {
 
 fun backupJson(b: Book): String {
     val j = JSONObject()
-    j.put("app", "GeneratorPlus"); j.put("v", 2)
+    j.put("app", "GeneratorPlus"); j.put("v", 2); j.put("owner", Me.owner)
     j.put("types", JSONArray(b.types.map { JSONObject().put("id", it.id).put("name", it.name).put("price", it.ampPrice) }))
     j.put("subs", JSONArray(b.subs.map { JSONObject().put("id", it.id).put("serial", it.serial).put("name", it.name)
         .put("phone", it.phone).put("amps", it.amps).put("type", it.typeId).put("note", it.note).put("c", it.createdAt)
@@ -298,8 +298,13 @@ fun backupJson(b: Book): String {
 }
 
 /** Restores a backup made by this program; only items that are missing are added. */
-suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
+suspend fun restoreOwn(dao: AppDao, j: JSONObject, ownerNow: String = Me.owner): List<Pair<String, Int>> {
     val now = System.currentTimeMillis()
+    // A backup that was made in another account gets new ids derived from this account's id, so rows that another account already holds
+    // under the same id can never swallow them (the cloud keeps one id once). The same backup restored twice here still maps to the same ids.
+    val srcOwner = j.optString("owner", "")
+    val remap = srcOwner.isNotEmpty() && ownerNow.isNotEmpty() && srcOwner != ownerNow
+    fun m(id: String): String = if (!remap || id.isEmpty()) id else java.util.UUID.nameUUIDFromBytes(("$ownerNow|$id").toByteArray()).toString()
     val ex = HashSet<String>(dao.existingIdsList())
     dao.boards().first().forEach { ex.add(it.id) }
     dao.fuses().first().forEach { ex.add(it.id) }
@@ -308,7 +313,7 @@ suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
     fun arr(k: String) = j.optJSONArray(k) ?: JSONArray()
     fun each(k: String, f: (JSONObject) -> Unit): Int {
         var n = 0
-        for (i in 0 until arr(k).length()) { val o = arr(k).getJSONObject(i); if (o.getString("id") !in ex) { f(o); n++ } }
+        for (i in 0 until arr(k).length()) { val o = arr(k).getJSONObject(i); if (m(o.getString("id")) !in ex) { f(o); n++ } }
         return n
     }
     val out = ArrayList<Pair<String, Int>>()
@@ -316,18 +321,19 @@ suspend fun restoreOwn(dao: AppDao, j: JSONObject): List<Pair<String, Int>> {
     val types = ArrayList<SubTypeE>(); val boards = ArrayList<BoardE>(); val fuses = ArrayList<FuseE>(); val subs = ArrayList<SubscriberE>()
     val prices = ArrayList<AmpPriceE>(); val pays = ArrayList<PaymentE>(); val res = ArrayList<ResourceE>()
     val wal = ArrayList<WalletE>(); val debts = ArrayList<DebtE>()
-    each("types") { o -> types.add(SubTypeE(o.getString("id"), o.getString("name"), o.optLong("price"), now, null, true)) }
-    each("boards") { o -> boards.add(BoardE(o.getString("id"), o.getString("name"), now, null, true)) }
-    each("fuses") { o -> fuses.add(FuseE(o.getString("id"), o.getString("board"), o.getString("name"), now, null, true)) }
-    each("subs") { o -> subs.add(SubscriberE(o.getString("id"), o.optInt("serial"), o.getString("name"), o.optString("phone"),
-        o.optInt("amps"), o.optString("type"), o.optString("note"), o.optLong("c", now), now, null, true,
-        token = o.optString("token"), boardId = o.optString("board"), fuseId = o.optString("fuse"),
+    each("types") { o -> types.add(SubTypeE(m(o.getString("id")), o.getString("name"), o.optLong("price"), now, null, true)) }
+    each("boards") { o -> boards.add(BoardE(m(o.getString("id")), o.getString("name"), now, null, true)) }
+    each("fuses") { o -> fuses.add(FuseE(m(o.getString("id")), m(o.getString("board")), o.getString("name"), now, null, true)) }
+    each("subs") { o -> subs.add(SubscriberE(m(o.getString("id")), o.optInt("serial"), o.getString("name"), o.optString("phone"),
+        o.optInt("amps"), m(o.optString("type")), o.optString("note"), o.optLong("c", now), now, null, true,
+        token = if (remap) "" else o.optString("token"), boardId = m(o.optString("board")), fuseId = m(o.optString("fuse")),
         fixedAmount = o.optLong("fixed", 0), giftAmps = o.optInt("gift", 0), isFree = o.optBoolean("free", false))) }
-    each("prices") { o -> prices.add(AmpPriceE(o.getString("id"), o.getString("type"), o.getString("date"), o.getLong("price"), now, null, true)) }
-    each("pays") { o -> pays.add(PaymentE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
-    each("res") { o -> res.add(ResourceE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
-    each("wal") { o -> wal.add(WalletE(o.getString("id"), o.getString("kind"), o.getLong("amount"), o.optString("note"), o.optLong("c", now), now, null, true, type = o.optString("type"), withAcc = o.optString("acc"))) }
-    each("debts") { o -> debts.add(DebtE(o.getString("id"), o.getString("sub"), o.getLong("amount"), o.getString("date"), o.optString("note"), now, null, true)) }
+    // Rows whose date is not a plain yyyy-MM(-dd) are skipped: they would only break the screens that show them.
+    each("prices") { o -> if (okYm(o.getString("date"))) prices.add(AmpPriceE(m(o.getString("id")), m(o.getString("type")), o.getString("date"), o.getLong("price"), now, null, true)) }
+    each("pays") { o -> if (okYm(o.getString("month"))) pays.add(PaymentE(m(o.getString("id")), m(o.getString("sub")), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
+    each("res") { o -> if (okYm(o.getString("month"))) res.add(ResourceE(m(o.getString("id")), o.getString("kind"), o.getLong("amount"), o.getString("month"), o.optString("note"), o.optLong("c", now), now, null, true)) }
+    each("wal") { o -> wal.add(WalletE(m(o.getString("id")), o.getString("kind"), o.getLong("amount"), o.optString("note"), o.optLong("c", now), now, null, true, type = o.optString("type"), withAcc = o.optString("acc"))) }
+    each("debts") { o -> if (okYm(o.getString("date"))) debts.add(DebtE(m(o.getString("id")), m(o.getString("sub")), o.getLong("amount"), o.getString("date"), o.optString("note"), now, null, true)) }
     RestoreJob.begin(types.size + boards.size + fuses.size + subs.size + prices.size + pays.size + res.size + wal.size + debts.size, 10)
     bulk(types) { dao.putTypes(it) }; bulk(boards) { dao.putBoards(it) }; bulk(fuses) { dao.putFuses(it) }; bulk(subs) { dao.putSubs(it) }
     bulk(prices) { dao.putAmps(it) }; bulk(pays) { dao.putPays(it) }; bulk(res) { dao.putRes(it) }; bulk(wal) { dao.putWallet(it) }; bulk(debts) { dao.putDebts(it) }
@@ -361,7 +367,13 @@ fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Un
             scope.launch {
                 try {
                     val b = bookNow
-                    fun q(x: String) = "\"" + x.replace("\"", "\"\"") + "\""
+                    // A cell that starts with = + - @ (or a tab / line break) would be run as a formula by a spreadsheet: it gets a leading apostrophe.
+                    // A plain phone number such as +9647... is left alone.
+                    fun q(x0: String): String {
+                        val x = x0.replace("\r", " ")
+                        val bad = x.isNotEmpty() && x[0] in "=+-@\t" && !(x[0] == '+' && x.length > 1 && x.drop(1).all { it.isDigit() })
+                        return "\"" + (if (bad) "'" else "") + x.replace("\"", "\"\"") + "\""
+                    }
                     val sb = StringBuilder("\uFEFF")
                     if (csvKind == "subs") {
                         sb.append("رقم الجوزة,الاسم,الهاتف,الأمبير,أمبير هدية,الاشتراك,البورد,الفيز,مبلغ شهري ثابت,مجاني,الدين\n")
@@ -374,7 +386,7 @@ fun RestorePage(book: Book, dao: AppDao, scope: CoroutineScope, onBack: () -> Un
                         val kinds = mapOf("fuel" to "كاز", "maintenance" to "صيانة", "expense" to "مصروفات", "salary" to "رواتب", "other" to "أخرى")
                         sb.append("التاريخ,الشهر,النوع,المبلغ,ملاحظة\n")
                         b.res.sortedBy { it.createdAt }.forEach { r ->
-                            sb.append(listOf(java.text.SimpleDateFormat("yyyy/MM/dd", Locale.US).format(r.createdAt), r.month, q(kinds[r.kind] ?: r.kind),
+                            sb.append(listOf(java.text.SimpleDateFormat("yyyy/MM/dd", Locale.US).format(r.createdAt), q(r.month), q(kinds[r.kind] ?: r.kind),
                                 r.amount.toString(), q(r.note)).joinToString(",")).append("\n")
                         }
                     }

@@ -47,8 +47,21 @@ object AutoBackup {
     fun telegramOn(c: Context) = sp(c).getBoolean("tg", true)
     fun setTelegramOn(c: Context, v: Boolean) = sp(c).edit().putBoolean("tg", v).apply()
     fun status(c: Context): String = sp(c).getString("status", "") ?: ""
-    fun setOwner(c: Context, id: String) = sp(c).edit().putString("owner", id).apply()
+    fun setOwner(c: Context, id: String) {
+        val old = sp(c).getString("owner", "") ?: ""
+        if (old.isNotEmpty() && old != id) stop(c)   // another account on this phone never inherits the previous owner's backup settings
+        sp(c).edit().putString("owner", id).apply()
+    }
     private fun owner(c: Context) = sp(c).getString("owner", "") ?: ""
+    /** Cancels the queued run only (sign-out): the owner's own settings stay, and the next sign-in of the same owner queues it again. */
+    fun pause(c: Context) { try { WorkManager.getInstance(c).cancelUniqueWork(WORK) } catch (_: Exception) { } }
+    /** Stops the daily backup and forgets whose phone data it was for (sign-out, account switch, account deletion). */
+    fun stop(c: Context) {
+        try { WorkManager.getInstance(c).cancelUniqueWork(WORK) } catch (_: Exception) { }
+        sp(c).edit().clear().apply()
+    }
+    /** The login saved on this phone belongs to the account this backup was made for. */
+    private fun sessionOwner(c: Context): String = c.getSharedPreferences("auth", Context.MODE_PRIVATE).getString("uid", "") ?: ""
     private fun setStatus(c: Context, v: String) = sp(c).edit().putString("status", v).apply()
 
     /** Queues the next run at the chosen hour (the worker queues the following one when it finishes). */
@@ -80,6 +93,10 @@ object AutoBackup {
     suspend fun runNow(c: Context): String = withContext(Dispatchers.IO) {
         val id = owner(c)
         if (id.isEmpty()) return@withContext "سجّل الدخول أولاً"
+        if (sessionOwner(c) != id) { stop(c); return@withContext "سجّل الدخول أولاً" }
+        if (Frozen.on) return@withContext "انتهى الاشتراك، لا تعمل النسخة الاحتياطية"
+        val lic = c.getSharedPreferences("auth", Context.MODE_PRIVATE).getString("c_lic", null)?.split("|")
+        if (lic != null && lic.size >= 4 && lic[3] == "true" && lic[2].toLongOrNull()?.let { it < ServerClock.now() } == true) return@withContext "انتهى الاشتراك، لا تعمل النسخة الاحتياطية"
         val parts = ArrayList<String>()
         try {
             val bytes = buildJson(c, id).toByteArray(Charsets.UTF_8)
@@ -123,7 +140,11 @@ object AutoBackup {
         http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) return null
             val o = JSONObject(r.body?.string().orEmpty())
-            p.edit().putString("refresh", o.getString("refresh_token")).apply()
+            // If the user signed out (or another account signed in) while this ran, the new token must not bring the old login back.
+            synchronized(AutoBackup) {
+                if (p.getString("refresh", null) != rt) return null
+                p.edit().putString("refresh", o.getString("refresh_token")).apply()
+            }
             return o.getString("access_token")
         }
     }
@@ -157,7 +178,7 @@ object AutoBackup {
 class BackupWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
     override suspend fun doWork(): Result {
         try { AutoBackup.runNow(applicationContext) } catch (_: Exception) { }
-        AutoBackup.schedule(applicationContext)
+        if (!Frozen.on) AutoBackup.schedule(applicationContext)
         return Result.success()
     }
 }

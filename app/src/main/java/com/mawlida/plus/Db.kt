@@ -400,4 +400,6 @@ val PaymentE.isCredit get() = note.startsWith(CREDIT_MARK)
 const val CREDIT_OUT = CREDIT_MARK + "−"
 val PaymentE.creditSigned get() = if (note.startsWith(CREDIT_OUT)) -amount else amount
 const val WAIVE_MARK = "⊘"
+/** A typed note must never start with one of the internal marks (write-off, credit, carried-forward): it would change what the row means. */
+fun cleanNote(n: String): String = n.trim().trimStart('⊘', '◈', '⊕', '−', ' ')
 val PaymentE.isWaive get() = note.startsWith(WAIVE_MARK)

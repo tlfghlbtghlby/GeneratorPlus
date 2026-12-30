@@ -47,7 +47,7 @@ fun PaymentDialog(s: SubscriberE, left: Long, onClose: () -> Unit, typeName: Str
             }
             SheetRow("اسم المشترك", s.name)
             if (typeName.isNotBlank()) SheetRow("الاشتراك", typeName)
-            if (month.length >= 7) SheetRow("شهر التسعيرة", month.substring(5, 7).toInt().toString() + "/" + month.substring(0, 4))
+            if (month.length >= 7) SheetRow("شهر التسعيرة", monthLabel(month.take(7)))
             if (ampPrice > 0) SheetRow("سعر الأمبير", money(ampPrice))
             SheetRow("عدد الأمبيرات", "${s.amps} أمبير")
             SheetRow("المبلغ المستحق", money(left))
@@ -125,7 +125,7 @@ fun ReceiptSheet(p: PaymentE, s: SubscriberE, typeName: String, ampPrice: Long, 
             }
             SheetRow("اسم المشترك", s.name)
             if (typeName.isNotBlank()) SheetRow("الاشتراك", typeName)
-            if (p.month.length >= 7) SheetRow("شهر التسعيرة", p.month.substring(5, 7).toInt().toString() + "/" + p.month.substring(0, 4))
+            if (p.month.length >= 7) SheetRow("شهر التسعيرة", monthLabel(p.month.take(7)))
             if (ampPrice > 0) SheetRow("سعر الأمبير", money(ampPrice))
             SheetRow("عدد الأمبيرات", "${s.amps} أمبير")
             if (due > 0) SheetRow("المبلغ المستحق", money(due))
@@ -165,7 +165,7 @@ suspend fun recordPayment(ctx: Context, dao: AppDao, b: Book, s: SubscriberE, mo
     val cash = if (kind == PayKind.FREE) 0L else amount
     val waive = when (kind) { PayKind.PARTIAL -> 0L; PayKind.CUT -> (left - amount).coerceAtLeast(0); PayKind.FREE -> left }
     var made: PaymentE? = null
-    if (cash > 0) { made = PaymentE(UUID.randomUUID().toString(), s.id, cash, month, note, now, now, null, true, createdBy = Me.id); dao.put(made) }
+    if (cash > 0) { made = PaymentE(UUID.randomUUID().toString(), s.id, cash, month, cleanNote(note), now, now, null, true, createdBy = Me.id); dao.put(made) }
     if (waive > 0) {
         val tag = WAIVE_MARK + " " + (if (kind == PayKind.FREE) "تسديد مجاني" else "تسديد مقطوع") + if (note.isNotBlank()) " - $note" else ""
         val w = PaymentE(UUID.randomUUID().toString(), s.id, waive, month, tag, now + 1, now + 1, null, true, createdBy = Me.id)
@@ -184,7 +184,7 @@ suspend fun recordPayment(ctx: Context, dao: AppDao, b: Book, s: SubscriberE, mo
         android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
     }
     // Optional ready-made WhatsApp message after each payment (the owner only has to press send).
-    if (cash > 0 && s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && LocalPrefs.waAfterPay(ctx) && Me.can("wa")) {
+    if (cash > 0 && s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && LocalPrefs.waAfterPay(ctx) && Me.can("wa") && Me.can("phones")) {
         val rest = (b.debtTotal(s) - cash - waive).coerceAtLeast(0)
         val msg = LocalPrefs.payTemplate(ctx).replace("{الاسم}", s.name).replace("{المبلغ}", money(cash))
             .replace("{الشهر}", monthLabel(month)).replace("{المتبقي}", money(rest))

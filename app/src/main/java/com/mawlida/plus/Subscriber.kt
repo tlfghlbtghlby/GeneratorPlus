@@ -28,8 +28,7 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.UUID
 
-private fun showDate(m: String) = if (m.length >= 10) m.substring(8, 10).toInt().toString() + "/" + m.substring(5, 7).toInt() + "/" + m.substring(0, 4)
-    else m.substring(5, 7).toInt().toString() + "/" + m.substring(0, 4)
+private fun showDate(m: String) = dayLabel(m)
 
 @Composable
 private fun InfoRow(icon: String, k: String, v: String, valueColor: Color = Color.Unspecified) {
@@ -127,7 +126,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                         InfoRow("📋", "حالة الاشتراك", "مفعل", Color(0xFF4CAF50))
                         InfoRow("📅", "تاريخ الاشتراك", date)
                         if (plainNote(s.note).isNotBlank()) InfoRow("📝", "ملاحظة", plainNote(s.note))
-                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && Me.can("wa")) {
+                        if (s.phone.isNotBlank() && LocalPrefs.waOn(ctx) && Me.can("wa") && Me.can("phones")) {
                             Spacer(Modifier.height(10.dp))
                             Button({ openLink(ctx, waLink(s.phone, reminderText(ctx, s.name, money(b.debtTotal(s)), monthLabel(b.month)))) },
                                 Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
@@ -340,7 +339,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
                     android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
-            onShare = { if (s.phone.isNotBlank()) openLink(ctx, waLink(s.phone, text)) else shareText(ctx, text) },
+            onShare = { if (s.phone.isNotBlank() && Me.can("phones")) openLink(ctx, waLink(s.phone, text)) else shareText(ctx, text) },
             onClose = { detail = null },
             locked = OldPay.locked(ctx, p),
             onAdjust = if (!readOnly && !Me.accountant && p.deletedAt == null) ({ adjust = p; detail = null }) else null)
@@ -391,6 +390,12 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
     var pick by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { if (cur == null && serial.isEmpty()) serial = dao.nextSerial().toString() }
+    // What a limited accountant may change: the money fields (amperes, gift, fixed amount, free, off, subscription) need the prices permission,
+    // the phone number needs the phones permission, and only the boards he was given are offered.
+    val moneyOk = cur == null || !Me.accountant || Me.can("prices")
+    val phoneOk = cur == null || Me.can("phones")
+    val boardScoped = Me.accountant && Me.boardIds.isNotEmpty()
+    val allowedBoards = if (boardScoped) b.boards.filter { it.id in Me.boardIds } else b.boards
 
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         PageTop(if (cur == null) "إضافة مشترك" else "تعديل المشترك", onClose)
@@ -412,6 +417,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                 }
             }
             FormField(name, { name = it }, "اسم المشترك", "👤", max = 60)
+            if (moneyOk) {
             FormField(amps, { amps = it }, "عدد الامبيرات", "⚡", number = true, max = 4)
             FormField(gift, { gift = it }, "أمبير هدية (غير محسوب بالمال)", "🎁", number = true, max = 4)
             FormField(fixed, { fixed = it }, "مبلغ شهري ثابت (بدون تسعيرة)", "💵", number = true, max = 9)
@@ -421,10 +427,11 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             Row(Modifier.fillMaxWidth().clickable { off = !off }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(off, { off = it }); Text("غير مفعل (يبقى في القائمة ولا يُحسب عليه ولا يدخل في الإحصائيات)", fontWeight = FontWeight.Bold)
             }
+            } else Text("الأمبيرات والمبلغ الثابت والمجاني والتفعيل ونوع الاشتراك تعدّلها صلاحية الأسعار فقط.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("إذا كتبت مبلغاً ثابتاً يدفعه المشترك كل شهر نفس المبلغ بغض النظر عن التسعيرة. أمبيرات الهدية لا تُحسب عليه، لكنها تظهر في الإحصائيات ضمن العدد الحقيقي.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FormField(serial, { serial = it }, "رقم الجوزة", "#", number = true, max = 6)
-            OutlinedButton({ sheet = true }, Modifier.fillMaxWidth().height(62.dp), shape = RoundedCornerShape(20.dp)) {
+            if (moneyOk) OutlinedButton({ sheet = true }, Modifier.fillMaxWidth().height(62.dp), shape = RoundedCornerShape(20.dp)) {
                 Text("🧩", fontSize = 20.sp); Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("الاشتراك", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -432,7 +439,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                 }
                 Text("▾")
             }
-            if (b.boards.isNotEmpty()) {
+            if (allowedBoards.isNotEmpty()) {
                 OutlinedButton({ pick = "board" }, Modifier.fillMaxWidth().height(62.dp), shape = RoundedCornerShape(20.dp)) {
                     Text("🔌", fontSize = 20.sp); Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -450,7 +457,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                     Text("▾")
                 }
             }
-            FormField(phone, { phone = it }, "رقم الهاتف", "📞", number = true, max = 11, counter = true, phone = true)
+            if (phoneOk) FormField(phone, { phone = it }, "رقم الهاتف", "📞", number = true, max = 11, counter = true, phone = true)
             Text("تاريخ الاشتراك", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 4.dp))
             DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
             FormField(house, { house = it }, "رقم الدار (اختياري)", "🏠", max = 30)
@@ -468,7 +475,8 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             val fx = fixed.toLongOrNull() ?: 0L
             when {
                 name.isBlank() -> err = "اكتب اسم المشترك"
-                phone.isNotBlank() && phone.length != phoneLen(phone) -> err = PHONE_RULE
+                phoneOk && phone.isNotBlank() && phone.length != phoneLen(phone) -> err = PHONE_RULE
+                boardScoped && boardId !in Me.boardIds -> err = "اختر البورد"
                 a <= 0 && g <= 0 && fx <= 0 -> err = "اكتب عدد الامبيرات"
                 typeId.isEmpty() -> err = "اختر الاشتراك (أضف اشتراكاً من الإعدادات أولاً)"
                 else -> {
@@ -478,8 +486,8 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                     scope.launch {
                         val now = System.currentTimeMillis()
                         ActLog.add(ctx, (if (cur == null) "إضافة مشترك: " else "تعديل مشترك: ") + name.trim())
-                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), phone.trim(), a, typeId, withOff(note, off), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, houseNumber = house.trim()))
-                        else dao.put(cur.copy(name = name.trim(), phone = phone.trim(), amps = a, typeId = typeId, note = withOff(note, off, cur.note),
+                        if (cur == null) dao.put(SubscriberE(UUID.randomUUID().toString(), sr ?: dao.nextSerial(), name.trim(), (if (phoneOk) phone.trim() else ""), a, typeId, withOff(note, off), created, now, null, true, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, houseNumber = house.trim()))
+                        else dao.put(cur.copy(name = name.trim(), phone = if (phoneOk) phone.trim() else cur.phone, amps = a, typeId = typeId, note = withOff(note, off, cur.note),
                             serial = sr ?: cur.serial, boardId = boardId, fuseId = fuseId, fixedAmount = fx, giftAmps = g, isFree = free, houseNumber = house.trim(), createdAt = created, updatedAt = now, dirty = true, attempts = 0))
                     }
                     onClose()
@@ -495,8 +503,8 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(if (pick == "board") "البورد" else "الفيز", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             if (pick == "board") {
-                ActionCard("➖", "بدون بورد", "", if (boardId.isEmpty()) "✓" else "اختيار") { boardId = ""; fuseId = ""; pick = "" }
-                b.boards.forEach { bd -> ActionCard("🔌", bd.name, "${b.subs.count { it.boardId == bd.id }} مشترك", if (bd.id == boardId) "✓" else "اختيار") { if (boardId != bd.id) fuseId = ""; boardId = bd.id; pick = "" } }
+                if (!boardScoped) ActionCard("➖", "بدون بورد", "", if (boardId.isEmpty()) "✓" else "اختيار") { boardId = ""; fuseId = ""; pick = "" }
+                allowedBoards.forEach { bd -> ActionCard("🔌", bd.name, "${b.subs.count { it.boardId == bd.id }} مشترك", if (bd.id == boardId) "✓" else "اختيار") { if (boardId != bd.id) fuseId = ""; boardId = bd.id; pick = "" } }
             } else {
                 ActionCard("➖", "بدون فيز", "", if (fuseId.isEmpty()) "✓" else "اختيار") { fuseId = ""; pick = "" }
                 b.fuses.filter { it.boardId == boardId }.forEach { fz -> ActionCard("🔋", fz.name, "${b.subs.count { it.fuseId == fz.id }} مشترك", if (fz.id == fuseId) "✓" else "اختيار") { fuseId = fz.id; pick = "" } }

@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 private fun debtLabel(d: DebtRow): String {
-    val day = if (d.month.length >= 10) d.month.substring(8, 10).toInt().toString() + "/" + d.month.substring(5, 7).toInt() + "/" + d.month.substring(0, 4) else d.month
+    val day = dayLabel(d.month)
     return if (d.manualId != null) "دين $day" + (if (d.note.isNotBlank()) " (${d.note})" else "") else monthLabel(d.month.take(7))
 }
 
@@ -74,7 +74,7 @@ fun MultiPaySheet(s: SubscriberE, b: Book, debts: List<DebtRow>, dao: AppDao, sc
                 }, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp)) { Text("طباعة الوصل") }
                 if (done.isNotEmpty()) Button({
                     val t = multiReceiptText(ctx, b, s, done, after)
-                    if (s.phone.isNotBlank()) openLink(ctx, waLink(s.phone, t)) else shareText(ctx, t)
+                    if (s.phone.isNotBlank() && Me.can("phones")) openLink(ctx, waLink(s.phone, t)) else shareText(ctx, t)
                 }, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFF25D366), contentColor = androidx.compose.ui.graphics.Color.White)) { Text("إرسال الوصل على الوتساب") }
                 OutlinedButton(onClose, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp)) { Text("إغلاق") }
@@ -116,10 +116,10 @@ fun MultiPaySheet(s: SubscriberE, b: Book, debts: List<DebtRow>, dao: AppDao, sc
                     val made = ArrayList<PaymentE>()
                     val waives = ArrayList<PaymentE>()
                     val clearAll = kind != PayKind.PARTIAL
-                    val tag = WAIVE_MARK + " " + (if (kind == PayKind.FREE) "تسديد مجاني" else "تسديد مقطوع") + if (note.isNotBlank()) " - ${note.trim()}" else ""
+                    val tag = WAIVE_MARK + " " + (if (kind == PayKind.FREE) "تسديد مجاني" else "تسديد مقطوع") + if (cleanNote(note).isNotBlank()) " - ${cleanNote(note)}" else ""
                     for (d in chosen) {
                         val p = minOf(rest, d.left); rest -= p
-                        if (p > 0) made.add(PaymentE(UUID.randomUUID().toString(), s.id, p, d.month.take(7), note.trim(), now, now, null, true, createdBy = Me.id))
+                        if (p > 0) made.add(PaymentE(UUID.randomUUID().toString(), s.id, p, d.month.take(7), cleanNote(note), now, now, null, true, createdBy = Me.id))
                         val w = if (clearAll) d.left - p else 0L
                         if (w > 0) waives.add(PaymentE(UUID.randomUUID().toString(), s.id, w, d.month.take(7), tag, now + 1, now + 1, null, true, createdBy = Me.id))
                         if (!clearAll && rest <= 0) break

@@ -99,7 +99,7 @@ fun ReportsDialog(b: Book, onClose: () -> Unit) {
                             Text(a.sub.name, fontWeight = FontWeight.Bold)
                             Text("${money(a.total)} • ${a.months} شهر", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (a.sub.phone.isNotBlank()) TextButton({
+                        if (a.sub.phone.isNotBlank() && Me.can("phones")) TextButton({
                             openLink(ctx, waLink(a.sub.phone, "السلام عليكم ${a.sub.name}، المتراكم عليك ${money(a.total)} عن ${a.months} شهر. نرجو التسديد، شكراً لك."))
                         }) { Text("تذكير") }
                     }

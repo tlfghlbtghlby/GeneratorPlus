@@ -220,6 +220,7 @@ fun SettingsTab(
                 },
                 confirmButton = {
                     TextButton({
+                      guard(ctx, if (wipe) "حذف جميع البيانات" else "تصفير الأرصدة") {
                         busy = true
                         scope.launch {
                             val now = System.currentTimeMillis()
@@ -244,6 +245,7 @@ fun SettingsTab(
                             sync.run(force = true)
                             busy = false; dlg = ""
                         }
+                      }
                     }, enabled = ok) { Text(if (wipe) "حذف الكل" else "تصفير", color = if (ok) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline) }
                 },
                 dismissButton = { TextButton({ dlg = "" }, enabled = !busy) { Text("إلغاء") } }
@@ -268,10 +270,18 @@ fun SettingsTab(
                 },
                 confirmButton = {
                     TextButton({
+                      guard(ctx, "حذف الحساب") {
                         scope.launch {
-                            try { api.deleteMyAccount(); dlg = ""; onLogout() }
+                            try {
+                                val uid = api.userId ?: ""
+                                api.deleteMyAccount()
+                                try { sync.stop() } catch (_: Exception) { }
+                                AccountCleanup.afterDelete(ctx, uid)
+                                dlg = ""; onLogout()
+                            }
                             catch (e: Exception) { err = "تعذّر حذف الحساب، حاول مرة أخرى" }
                         }
+                      }
                     }, enabled = ok) { Text("حذف", color = if (ok) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline) }
                 },
                 dismissButton = { TextButton({ dlg = "" }) { Text("إلغاء") } })

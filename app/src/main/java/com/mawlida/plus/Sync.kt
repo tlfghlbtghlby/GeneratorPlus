@@ -415,6 +415,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         pullTable("payments") { o ->
             val id = o.getString("id")
             if (dao.getPay(id)?.dirty == true) return@pullTable
+            if (!okYm(o.getString("month"))) return@pullTable   // a date outside yyyy-MM-dd (for example a 5-digit year) is never stored
             dao.put(PaymentE(id, o.getString("subscriber_id"), o.optDouble("amount", 0.0).toLong(),
                 o.getString("month").take(7), o.optString("note", ""),
                 api.parseServerTime(o.getString("created_at")), api.parseServerTime(o.getString("updated_at")),
@@ -423,6 +424,7 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         pullTable("resources") { o ->
             val id = o.getString("id")
             if (dao.getRes(id)?.dirty == true) return@pullTable
+            if (!okYm(o.getString("month"))) return@pullTable
             dao.put(ResourceE(id, o.getString("kind"), o.optDouble("amount", 0.0).toLong(), o.getString("month").take(7),
                 o.optString("note", ""), api.parseServerTime(o.getString("created_at")),
                 api.parseServerTime(o.getString("updated_at")), del(o), false, true, 0))
@@ -437,12 +439,14 @@ class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, pr
         pullTable("manual_debts") { o ->
             val id = o.getString("id")
             dao.getDebt(id)?.let { l -> if (localWins(l.dirty, l.updatedAt, o)) return@pullTable }
+            if (!okYm(o.getString("due_date"))) return@pullTable
             dao.put(DebtE(id, o.getString("subscriber_id"), o.optDouble("amount", 0.0).toLong(), o.getString("due_date"), o.optString("note", ""),
                 editTime(o), del(o), false, true, 0))
         }
         pullTable("amp_prices") { o ->
             val id = o.getString("id")
             dao.getAmp(id)?.let { l -> if (localWins(l.dirty, l.updatedAt, o)) return@pullTable }
+            if (!okYm(o.getString("month"))) return@pullTable
             dao.put(AmpPriceE(id, o.getString("sub_type_id"), o.getString("month").take(10), o.optDouble("price", 0.0).toLong(),
                 editTime(o), del(o), false, true, 0))
         }
@@ -495,3 +499,6 @@ fun SyncCard(sync: SyncEngine) {
 }
 
 private fun fullDate(m: String) = if (m.length == 7) "$m-01" else m
+
+/** True for a date that starts with a 4-digit year, a dash and a 2-digit month (yyyy-MM or yyyy-MM-dd). */
+internal fun okYm(s: String): Boolean = s.length >= 7 && s[4] == '-' && s.substring(0, 4).all { it.isDigit() } && s.substring(5, 7).all { it.isDigit() }

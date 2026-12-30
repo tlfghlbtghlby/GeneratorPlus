@@ -26,9 +26,16 @@ data class Profile(
     val governorate: String, val area: String
 )
 
+/** The time used to judge the subscription: server time when it is known, and never earlier than the latest time this phone has seen (so turning the clock back gains nothing). */
+object ServerClock {
+    @Volatile var offset = 0L
+    @Volatile var floor = 0L
+    fun now(): Long = maxOf(System.currentTimeMillis() + offset, floor)
+}
+
 data class License(val plan: String, val startsAt: Long, val expiresAt: Long, val active: Boolean) {
-    fun isValid(now: Long = System.currentTimeMillis()) = active && now >= startsAt && now < expiresAt
-    fun daysLeft(now: Long = System.currentTimeMillis()): Int =
+    fun isValid(now: Long = ServerClock.now()) = active && now >= startsAt && now < expiresAt
+    fun daysLeft(now: Long = ServerClock.now()): Int =
         if (expiresAt <= now) 0 else (((expiresAt - now) + 86_399_999L) / 86_400_000L).toInt()
 }
 
@@ -108,7 +115,7 @@ class Api(private val appCtx: Context) {
                 // Learn how far this phone's clock is from the server's, so edit times can be compared fairly.
                 r.header("Date")?.let { d -> try {
                     val f = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
-                    f.parse(d)?.time?.let { srv -> clockOffset = srv - System.currentTimeMillis() }
+                    f.parse(d)?.time?.let { srv -> clockOffset = srv - System.currentTimeMillis(); ServerClock.offset = clockOffset }
                 } catch (e: Exception) { } }
                 Pair(r.code, r.body?.string().orEmpty())
             }
@@ -177,6 +184,7 @@ class Api(private val appCtx: Context) {
 
     /** Opens the saved login. Without internet the saved login is still used (offline), it is never dropped. */
     suspend fun restore(): Boolean {
+        ServerClock.floor = maxOf(ServerClock.floor, prefs.getLong("c_seen", 0L))
         if (refreshToken() == null) return false
         return when (refreshState()) {
             1 -> true
@@ -190,7 +198,18 @@ class Api(private val appCtx: Context) {
     }
 
     // Last known license / profile / settings, so the app opens without internet.
-    fun cacheLicense(l: License) { prefs.edit().putString("c_lic", "${l.plan}|${l.startsAt}|${l.expiresAt}|${l.active}").apply() }
+    fun cacheLicense(l: License) {
+        val now = ServerClock.now()
+        prefs.edit().putString("c_lic", "${l.plan}|${l.startsAt}|${l.expiresAt}|${l.active}").putLong("c_seen", now).putLong("c_lic_at", now).apply()
+    }
+    /** Remembers the latest time seen, so a phone whose clock was turned back is still judged by the later time. */
+    fun noteTime() { val n = ServerClock.now(); if (n > prefs.getLong("c_seen", 0L)) prefs.edit().putLong("c_seen", n).apply() }
+    /** A saved licence is honoured offline for 30 days after it was last confirmed online; after that the app is browse-only until it connects. */
+    fun cachedLicenseChecked(): License? {
+        val l = cachedLicense() ?: return null
+        val at = prefs.getLong("c_lic_at", 0L)
+        return if (at > 0 && ServerClock.now() - at > 30L * 86_400_000L) l.copy(active = false) else l
+    }
     fun cachedLicense(): License? = try {
         prefs.getString("c_lic", null)?.split("|")?.let { License(it[0], it[1].toLong(), it[2].toLong(), it[3].toBoolean()) }
     } catch (e: Exception) { null }
@@ -423,8 +442,19 @@ class Api(private val appCtx: Context) {
     }
 
     fun logout() {
+        val t = token
         token = null; userId = null; email = ""
-        prefs.edit().clear().apply()
+        synchronized(AutoBackup) { prefs.edit().clear().apply() }
+        AutoBackup.pause(appCtx)
+        // The next person on this phone starts with no permissions, no board list and no names from the previous login.
+        Me.perms = emptySet(); Me.boardIds = emptySet(); Me.names = emptyMap(); dataOwner = null
+        // End this session on the server too, so a copied login can no longer be used (best effort, never blocks or fails the sign-out).
+        if (t != null) Thread {
+            try {
+                http.newCall(Request.Builder().url("$SUPABASE_URL/auth/v1/logout?scope=local").header("apikey", SUPABASE_KEY)
+                    .header("Authorization", "Bearer $t").post("{}".toRequestBody(json)).build()).execute().close()
+            } catch (e: Exception) { }
+        }.start()
     }
 
     // ----- backup to the owner's Telegram, and how long old data stays online -----

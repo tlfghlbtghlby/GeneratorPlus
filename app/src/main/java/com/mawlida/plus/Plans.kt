@@ -152,7 +152,7 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                     if (cur.ampPrice > 0) item { ActionCard("＄", "السعر الأساسي", money(cur.ampPrice)) { view = "editbase" } }
                     items(rows, key = { it.id }) { r ->
-                        ActionCard("＄", (if (r.month.length >= 10) r.month.substring(8, 10).toInt().toString() + "/" else "") + r.month.substring(5, 7).toInt().toString() + "/" + r.month.substring(0, 4), money(r.price)) { priceId = r.id; view = "editprice" }
+                        ActionCard("＄", dayLabel(r.month), money(r.price)) { priceId = r.id; view = "editprice" }
                     }
                 }
                 Button({ view = "addprice" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("إضافة تسعيرة", fontSize = 17.sp) }
@@ -174,7 +174,7 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
             view == "editprice" -> {
                 val r = b.prices.firstOrNull { it.id == priceId }
                 if (r == null) { view = "detail" } else {
-                    PageTop((if (r.month.length >= 10) r.month.substring(8, 10).toInt().toString() + "/" else "") + r.month.substring(5, 7).toInt().toString() + "/" + r.month.substring(0, 4), { view = "detail" })
+                    PageTop(dayLabel(r.month), { view = "detail" })
                     var price by remember(r.id) { mutableStateOf(r.price.toString()) }
                     OutlinedTextField(price, { price = it.filter { c -> c.isDigit() }.take(9) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                         label = { Text("سعر الأمبير الواحد (د.ع)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
@@ -196,7 +196,7 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                 Spacer(Modifier.weight(1f))
                 OutlinedButton({ view = "members" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("عرض مشتركين الاشتراك", fontSize = 16.sp) }
                 Spacer(Modifier.height(10.dp))
-                OutlinedButton({ view = "move" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("نقل المشتركين", fontSize = 16.sp) }
+                if (Me.can("editsub")) OutlinedButton({ view = "move" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp)) { Text("نقل المشتركين", fontSize = 16.sp) }
                 Spacer(Modifier.height(10.dp))
                 Button({
                     if (name.isNotBlank()) scope.launch { dao.put(cur.copy(name = name.trim(), updatedAt = System.currentTimeMillis(), dirty = true, attempts = 0)) }
@@ -213,7 +213,7 @@ fun PlansPage(mode: String, b: Book, dao: AppDao, scope: CoroutineScope, onBack:
                 val ms = membersOf(cur)
                 if (ms.isEmpty()) Text("لا يوجد مشتركون في هذا الاشتراك", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                    items(ms, key = { it.id }) { s -> ActionCard("👤", s.name, "${s.amps} أمبير") { editSub = s } }
+                    items(ms, key = { it.id }) { s -> ActionCard("👤", s.name, "${s.amps} أمبير") { if (Me.can("editsub")) editSub = s } }
                 }
             }
             view == "move" -> {
