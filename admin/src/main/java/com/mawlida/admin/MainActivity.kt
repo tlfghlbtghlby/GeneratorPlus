@@ -429,7 +429,7 @@ fun OwnerSheet(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, r
             androidx.compose.material3.Divider(Modifier.padding(vertical = 12.dp))
             if (error.isNotEmpty()) { Text(error, color = MaterialTheme.colorScheme.error); Spacer(Modifier.height(8.dp)) }
             if (o.trashed) {
-                Text("🗑 الحساب في سلة المحذوفات منذ ${fmtDate(o.deletedAt)} ويُحذف نهائياً في ${fmtDate(o.purgeAt)} (بعد ${o.trashDaysLeft()} يوم). لا يستطيع صاحبه الدخول حالياً.",
+                Text((if (o.deletedByOwner) "🗑 صاحب الحساب حذف حسابه بنفسه. " else "") + "🗑 الحساب في سلة المحذوفات منذ ${fmtDate(o.deletedAt)} ويُحذف نهائياً في ${fmtDate(o.purgeAt)} (بعد ${o.trashDaysLeft()} يوم). لا يستطيع صاحبه الدخول حالياً.",
                     color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(12.dp))
                 Button({ run { api.restoreOwner(o.id) } }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("استرجاع الحساب") }
@@ -895,9 +895,9 @@ fun RetentionTab(api: Api, owners: List<Owner>, scope: kotlinx.coroutines.Corout
                         Text(names[r.ownerId] ?: "مالك", fontWeight = FontWeight.Bold)
                         Text("المدة الحالية: ${label(r.months)}  ←  المطلوبة: ${label(r.pending)}")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button({ scope.launch { try { api.decideRetention(r.ownerId, true); load() } catch (e: ApiException) { err = e.message ?: "" } } },
+                            Button({ scope.launch { try { api.decideRetention(r.ownerId, true, r.pending); load() } catch (e: ApiException) { err = e.message ?: ""; load() } } },
                                 Modifier.weight(1f)) { Text("موافقة") }
-                            OutlinedButton({ scope.launch { try { api.decideRetention(r.ownerId, false); load() } catch (e: ApiException) { err = e.message ?: "" } } },
+                            OutlinedButton({ scope.launch { try { api.decideRetention(r.ownerId, false, r.pending); load() } catch (e: ApiException) { err = e.message ?: "" } } },
                                 Modifier.weight(1f)) { Text("رفض") }
                         }
                     }

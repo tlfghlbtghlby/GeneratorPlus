@@ -25,7 +25,7 @@ data class Owner(
     val governorate: String, val area: String,
     val plan: String, val startsAt: Long, val expiresAt: Long, val active: Boolean, val hasLicense: Boolean,
     val email: String = "",
-    val deletedAt: Long = 0L, val purgeAt: Long = 0L
+    val deletedAt: Long = 0L, val purgeAt: Long = 0L, val deletedByOwner: Boolean = false
 ) {
     val trashed: Boolean get() = deletedAt > 0
     fun trashDaysLeft(now: Long = System.currentTimeMillis()): Int =
@@ -136,6 +136,15 @@ class Api(ctx: Context) {
     }
 
     fun logout() {
+        val old = token
+        // End the login on the server too (best effort), not only on this phone.
+        if (old != null) Thread {
+            try {
+                http.newCall(okhttp3.Request.Builder().url("$SUPABASE_URL/auth/v1/logout?scope=local")
+                    .header("Authorization", "Bearer $old").header("apikey", SUPABASE_KEY)
+                    .post("{}".toRequestBody("application/json".toMediaType())).build()).execute().close()
+            } catch (e: Exception) { }
+        }.start()
         token = null; email = ""
         prefs.edit().clear().apply()
     }
@@ -154,7 +163,7 @@ class Api(ctx: Context) {
 
     suspend fun owners(): List<Owner> {
         val ps = JSONArray(call("GET", rest(
-            "profiles?select=owner_id,owner_name,phone,generator_name,governorate,area,deleted_at,purge_at&order=created_at.desc&limit=1000")))
+            "profiles?select=owner_id,owner_name,phone,generator_name,governorate,area,deleted_at,purge_at,deleted_by_owner&order=created_at.desc&limit=1000")))
         val ls = JSONArray(call("GET", rest("licenses?select=owner_id,plan,starts_at,expires_at,active&limit=1000")))
         val emails = HashMap<String, String>()
         try {
@@ -173,7 +182,8 @@ class Api(ctx: Context) {
                 l?.let { x -> parseTime(x.getString("expires_at")) } ?: 0L,
                 l?.optBoolean("active") ?: false, l != null, emails[id] ?: "",
                 if (p.isNull("deleted_at")) 0L else parseTime(p.getString("deleted_at")),
-                if (p.isNull("purge_at")) 0L else parseTime(p.getString("purge_at")))
+                if (p.isNull("purge_at")) 0L else parseTime(p.getString("purge_at")),
+                p.optBoolean("deleted_by_owner", false))
         }
     }
 
@@ -252,7 +262,7 @@ class Api(ctx: Context) {
         val a = JSONArray(call("POST", rest("rpc/admin_retention_requests"), "{}"))
         return (0 until a.length()).map { val o = a.getJSONObject(it); RetentionReq(o.getString("owner_id"), o.getInt("months"), o.getInt("pending")) }
     }
-    suspend fun decideRetention(ownerId: String, approve: Boolean) {
-        call("POST", rest("rpc/admin_decide_retention"), JSONObject().put("p_owner", ownerId).put("p_approve", approve).toString())
+    suspend fun decideRetention(ownerId: String, approve: Boolean, months: Int) {
+        call("POST", rest("rpc/admin_decide_retention"), JSONObject().put("p_owner", ownerId).put("p_approve", approve).put("p_months", months).toString())
     }
 }

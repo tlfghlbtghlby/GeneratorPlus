@@ -223,7 +223,8 @@ fun AutoBackupCard(scope: CoroutineScope) {
         }
         onDispose { FilePick.tree = null }
     }
-    fun monthsLabel(m: Int) = when (m) { 12 -> "سنة"; 18 -> "18 شهراً"; else -> "6 أشهر" }
+    fun monthsLabel(m: Int) = when (m) { 12 -> "سنة"; 6 -> "6 أشهر"; 1 -> "شهر"; 2 -> "شهران"; else -> "$m شهراً" }
+    var customMonths by remember { mutableStateOf("") }
 
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -296,6 +297,13 @@ fun AutoBackupCard(scope: CoroutineScope) {
                         OutlinedButton({ scope.launch { try { api.requestRetention(m); tick++; msg = "أُرسل الطلب إلى الإدارة" } catch (e: Exception) { msg = "تعذّر إرسال الطلب" } } },
                             Modifier.weight(1f)) { Text("طلب ${monthsLabel(m)}", fontSize = 13.sp) }
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(customMonths, { customMonths = it.filter { c -> c.isDigit() }.take(2) }, Modifier.weight(1f), singleLine = true,
+                        label = { Text("مدة أخرى بالأشهر (1 إلى 60)") })
+                    val cm = customMonths.toIntOrNull() ?: 0
+                    Button({ scope.launch { try { api.requestRetention(cm); customMonths = ""; tick++; msg = "أُرسل الطلب إلى الإدارة" } catch (e: Exception) { msg = "تعذّر إرسال الطلب" } } },
+                        enabled = cm in 1..60 && cm != r.months && cm != r.pending) { Text("طلب") }
                 }
             }
         }

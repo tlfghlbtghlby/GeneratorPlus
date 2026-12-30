@@ -172,7 +172,7 @@ fun SettingsTab(
         Spacer(Modifier.height(20.dp))
         OutlinedButton(onRefresh, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp)) { Text("تحديث") }
         TextButton(onLogout, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
-        if (!limited && !Frozen.on) TextButton({ dlg = "delete" }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
+        if (!limited && !Frozen.on) TextButton({ dlg = "delete" }, Modifier.fillMaxWidth()) { Text("حذف الحساب", color = MaterialTheme.colorScheme.error) }
         Spacer(Modifier.height(24.dp))
     }
 
@@ -258,10 +258,10 @@ fun SettingsTab(
             val ok = sameName(typed, need)
             AlertDialog(
                 onDismissRequest = { dlg = "" },
-                title = { Text("حذف الحساب نهائياً") },
+                title = { Text("حذف الحساب") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("سيتم حذف حسابك وجميع بياناتك (المشتركين والديون والدفعات والمصروفات) ولا يمكن التراجع عن ذلك.")
+                        Text("سيتوقف حسابك فوراً ولن تستطيع الدخول به. تبقى بياناتك محفوظة 30 يوماً، ويمكنك خلالها التواصل معنا لاسترجاعه، وبعدها تُحذف نهائياً (المشتركون والديون والدفعات والمصروفات).")
                         Text(if (need == "حذف") "للتأكيد اكتب كلمة: حذف" else "للتأكيد اكتب اسم المولدة كما هو: $need", fontWeight = FontWeight.Bold)
                         OutlinedTextField(typed, { typed = it; err = "" }, Modifier.fillMaxWidth(), singleLine = true,
                             shape = RoundedCornerShape(14.dp), placeholder = { Text(need) })
