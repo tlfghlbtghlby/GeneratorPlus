@@ -167,10 +167,11 @@ fun ColumnScope.WalletSection(b: Book, dao: AppDao, scope: CoroutineScope) {
     // ----- add / withdraw -----
     dialog?.let { kind ->
         AmountDialog(if (kind == "deposit") "إضافة رصيد" else "سحب رصيد", kinds = null, onClose = { dialog = null },
-            maxAmount = if (kind == "withdraw") b.walletBalance.coerceAtLeast(0L) else null) { _, amount, note ->
+            // an accountant can only take out the cash he holds himself; the manager can take from the whole wallet
+            maxAmount = if (kind == "withdraw") (if (Me.accountant) (balances[Me.id] ?: 0L) else b.walletBalance).coerceAtLeast(0L) else null) { _, amount, note ->
             scope.launch {
                 val now = System.currentTimeMillis()
-                dao.put(WalletE(UUID.randomUUID().toString(), kind, amount, note, now, now, null, true)); ActLog.add(ctx, (if (kind == "deposit") "إيداع " else "سحب ") + money(amount))
+                dao.put(WalletE(UUID.randomUUID().toString(), kind, amount, note, now, now, null, true, withAcc = if (Me.accountant) Me.id else "")); ActLog.add(ctx, (if (kind == "deposit") "إيداع " else "سحب ") + money(amount))
             }
             dialog = null
         }

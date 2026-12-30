@@ -257,8 +257,8 @@ class Book(
                     out.add(WRow(w.id, "settle", -w.amount, label, w.note, w.withAcc, w.createdAt, true))
                     out.add(WRow(w.id, "settle_in", w.amount, "استلام من محاسب ($label)", w.note, "", w.createdAt, false, w.withAcc))
                 }
-                w.kind == "deposit" -> out.add(WRow(w.id, "deposit", w.amount, "إيداع", w.note, "", w.createdAt, true))
-                else -> out.add(WRow(w.id, "withdraw", -w.amount, "سحب", w.note, "", w.createdAt, true))
+                w.kind == "deposit" -> out.add(WRow(w.id, "deposit", w.amount, "إيداع", w.note, if (w.withAcc == owner) "" else w.withAcc, w.createdAt, true))
+                else -> out.add(WRow(w.id, "withdraw", -w.amount, "سحب", w.note, if (w.withAcc == owner) "" else w.withAcc, w.createdAt, true))
             }
         }
         pays.filter { it.deletedAt == null && it.createdAt >= st }.forEach { p ->
