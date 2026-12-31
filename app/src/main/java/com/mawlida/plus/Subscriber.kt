@@ -380,6 +380,8 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
     var phone by remember { mutableStateOf(cur?.phone ?: "") }
     var note by remember { mutableStateOf(plainNote(cur?.note ?: "")) }
     var off by remember { mutableStateOf(cur?.let { isOff(it.note) } ?: false) }
+    // billing starts in the month of the join date (stored as the 1st of that month) or in the next month (the default)
+    var fromThis by remember { mutableStateOf(cur != null && c0.get(Calendar.DAY_OF_MONTH) == 1) }
     var house by remember { mutableStateOf(cur?.houseNumber ?: "") }
     var dd by remember { mutableStateOf(c0.get(Calendar.DAY_OF_MONTH)) }
     var mm by remember { mutableStateOf(c0.get(Calendar.MONTH) + 1) }
@@ -460,6 +462,14 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
             if (phoneOk) FormField(phone, { phone = it }, "رقم الهاتف", "📞", number = true, max = 11, counter = true, phone = true)
             Text("تاريخ الاشتراك", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 4.dp))
             DateSelect(dd, mm, yy) { d, m, y -> dd = d; mm = m; yy = y }
+            if (cur == null || autoFrom(cur.note) == null) {
+                Text("يبدأ حساب المشترك من", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!fromThis, { fromThis = false }, { Text("الشهر القادم") }, Modifier.weight(1f))
+                    FilterChip(fromThis, { fromThis = true }, { Text("هذا الشهر") }, Modifier.weight(1f))
+                }
+                if (fromThis) Text("يُحسب عليه من أول الشهر الذي اخترته، ويُسجَّل تاريخ اشتراكه أول ذلك الشهر.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             FormField(house, { house = it }, "رقم الدار (اختياري)", "🏠", max = 30)
             FormField(note, { note = it }, "الملاحظات", "📝", max = 200, lines = 3)
             if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
@@ -481,7 +491,9 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
                 typeId.isEmpty() -> err = "اختر الاشتراك (أضف اشتراكاً من الإعدادات أولاً)"
                 else -> {
                     val lastDay = Calendar.getInstance().apply { set(yy, mm - 1, 1) }.getActualMaximum(Calendar.DAY_OF_MONTH)
-                    val created = Calendar.getInstance().apply { set(yy, mm - 1, minOf(dd, lastDay), 12, 0, 0) }.timeInMillis
+                    val keepAuto = cur != null && autoFrom(cur.note) != null
+                    val day = if (keepAuto) minOf(dd, lastDay) else if (fromThis) 1 else if (dd == 1) 2 else minOf(dd, lastDay)
+                    val created = Calendar.getInstance().apply { set(yy, mm - 1, day, 12, 0, 0) }.timeInMillis
                     val sr = serial.toIntOrNull()
                     scope.launch {
                         val now = System.currentTimeMillis()
