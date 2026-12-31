@@ -325,12 +325,15 @@ Deno.serve(async (req) => {
       if (!anon) return json({ error: "no_public_key" }, 400);
       // the project must not be this central project
       if (url === (Deno.env.get("SUPABASE_URL") ?? "")) return json({ error: "same_project" }, 400);
+      // an account that already lives on its private cloud is never re-linked or reset from here
+      const existing = await loadCloud(owner);
+      if (existing?.mode === "private") return json({ error: "cloud_in_use" }, 409);
       // one project per owner, and one owner per project
       const { data: dup } = await db.from("owner_clouds").select("owner_id").eq("project_ref", ref).neq("owner_id", owner).limit(1);
       if (dup?.length) return json({ error: "project_in_use" }, 409);
       const { error } = await db.from("owner_clouds").upsert({
         owner_id: owner, project_ref: ref, url, anon_key: anon, token_enc: await enc(token),
-        mode: "prepared", schema_version: 0, updated_at: new Date().toISOString(),
+        mode: "prepared", schema_version: 0, copy_started_at: null, data_moved_at: null, updated_at: new Date().toISOString(),
       }, { onConflict: "owner_id" });
       if (error) return json({ error: "save_failed" }, 500);
       await audit("cloud saved", owner);
@@ -389,6 +392,8 @@ Deno.serve(async (req) => {
       if (!row.copy_started_at) return json({ error: "copy_first" }, 409);
       const { data: ok } = await db.from("owner_clouds").select("data_moved_at").eq("owner_id", owner).maybeSingle();
       if (!ok?.data_moved_at) return json({ error: "copy_first" }, 409);
+      const { data: lm } = await db.from("cloud_migrations").select("version").order("version", { ascending: false }).limit(1);
+      if ((lm?.[0]?.version ?? 0) > row.schema_version) return json({ error: "apply_first" }, 409);
       const sk = await serviceKey(row);
       await db.from("owner_clouds").update({ mode: "private" }).eq("owner_id", owner); // from now on old apps cannot write centrally
       try {
