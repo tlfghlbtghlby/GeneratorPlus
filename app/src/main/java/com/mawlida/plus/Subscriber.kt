@@ -323,7 +323,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
 
     detail?.let { p ->
         val grp = myPays.filter { it.createdAt == p.createdAt && it.subscriberId == p.subscriberId }
-        val due = allCharges.firstOrNull { it.month.take(7) == p.month.take(7) && it.manualId == null }?.due ?: 0L
+        val due = allCharges.filter { it.month.take(7) == p.month.take(7) && it.manualId == null }.sumOf { it.due }
         val who = if (p.createdBy.isBlank() || p.createdBy == Me.owner) "المالك" else (Me.names[p.createdBy]?.takeIf { it.isNotBlank() } ?: "محاسب")
         val text = if (grp.size > 1) multiReceiptText(ctx, b, s, grp, b.debtTotal(s)) else receiptText(ctx, "مولدة+", s.name, money(p.amount), monthLabel(p.month),
             serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, p.month), debt = b.debtTotal(s), sub = s, book = b,
