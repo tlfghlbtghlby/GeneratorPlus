@@ -180,7 +180,7 @@ suspend fun recordPayment(ctx: Context, dao: AppDao, b: Book, s: SubscriberE, mo
         val r = printText(ctx, receiptText(ctx, "مولدة+", s.name, money(cash), monthLabel(month),
             serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, month), debt = (b.debtTotal(s) - cash - waive).coerceAtLeast(0), sub = s, book = b,
             at = made?.createdAt ?: now, payType = if (kind == PayKind.CUT) "تسديد مقطوع" else ""),
-            qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+            qr = s.token.takeIf { it.isNotEmpty() }?.let { statementLink(it) })
         android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
     }
     // Optional ready-made WhatsApp message after each payment (the owner only has to press send).

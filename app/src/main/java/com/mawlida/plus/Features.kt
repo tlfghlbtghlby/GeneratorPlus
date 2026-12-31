@@ -591,7 +591,7 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
                         }
                         Text(s.amps.toString(), Modifier.weight(0.18f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         if (s.token.isNotEmpty()) Text("مشاركة", Modifier.weight(0.22f).fillMaxHeight().clickable {
-                            shareText(ctxA, "رابط كشف حسابك ودفعاتك: " + STATEMENT_URL + s.token)
+                            shareText(ctxA, "رابط كشف حسابك ودفعاتك: " + statementLink(s.token))
                         }.wrapContentHeight(Alignment.CenterVertically), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.primary,
                             fontSize = 13.sp, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
                         else Text("—", Modifier.weight(0.22f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -724,7 +724,7 @@ fun DuesTab(b: Book, month: String, onMonth: (String) -> Unit, dao: AppDao, scop
                             val r = printText(ctx, receiptText(ctx, "مولدة+", byId[p.subscriberId]?.name ?: "", money(p.amount), monthLabel(month),
                                 serial = byId[p.subscriberId]?.serial ?: 0, amps = byId[p.subscriberId]?.amps ?: 0,
                                 ampPrice = byId[p.subscriberId]?.let { b.priceAt(it.typeId, month) } ?: 0L,
-                                debt = byId[p.subscriberId]?.let { b.debtTotal(it) } ?: -1L, sub = byId[p.subscriberId], book = b, at = p.createdAt), qr = byId[p.subscriberId]?.token?.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+                                debt = byId[p.subscriberId]?.let { b.debtTotal(it) } ?: -1L, sub = byId[p.subscriberId], book = b, at = p.createdAt), qr = byId[p.subscriberId]?.token?.takeIf { it.isNotEmpty() }?.let { statementLink(it) })
                             android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show() } }) { Text("طباعة") }
                         if (OldPay.locked(ctx, p)) {
                             val sub = byId[p.subscriberId]

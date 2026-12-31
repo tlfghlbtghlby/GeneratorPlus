@@ -102,6 +102,9 @@ object LocalPrefs {
 
 const val STATEMENT_URL = "https://generatorplus-statement.vercel.app/s?t="
 
+/** Statement link of a subscriber. It carries the owner id so the page can find the owner's own cloud; old links without it keep working. */
+fun statementLink(token: String): String = STATEMENT_URL + token + (if (Me.owner.matches(Regex("[0-9a-fA-F-]{36}"))) "&o=" + Me.owner else "")
+
 fun shareText(ctx: Context, text: String) {
     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "مشاركة")
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -688,7 +691,7 @@ suspend fun autoPrintReceipt(ctx: Context, b: Book, s: SubscriberE, amount: Long
     if (!LocalPrefs.autoPrint(ctx) || LocalPrefs.printer(ctx).isEmpty()) return
     val r = printText(ctx, receiptText(ctx, "مولدة+", s.name, money(amount), monthLabel(month),
         serial = s.serial, amps = s.amps, ampPrice = b.priceAt(s.typeId, month), debt = (b.debtTotal(s) - amount).coerceAtLeast(0)),
-        qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+        qr = s.token.takeIf { it.isNotEmpty() }?.let { statementLink(it) })
     android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
 }
 

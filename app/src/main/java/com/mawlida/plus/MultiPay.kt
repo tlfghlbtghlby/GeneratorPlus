@@ -68,7 +68,7 @@ fun MultiPaySheet(s: SubscriberE, b: Book, debts: List<DebtRow>, dao: AppDao, sc
                 Text("المتبقي على المشترك: ${money(after)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (done.isNotEmpty()) Button({
                     scope.launch {
-                        val r = printText(ctx, multiReceiptText(ctx, b, s, done, after), qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+                        val r = printText(ctx, multiReceiptText(ctx, b, s, done, after), qr = s.token.takeIf { it.isNotEmpty() }?.let { statementLink(it) })
                         android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp)) { Text("طباعة الوصل") }
@@ -132,7 +132,7 @@ fun MultiPaySheet(s: SubscriberE, b: Book, debts: List<DebtRow>, dao: AppDao, sc
                         ActLog.add(ctx, "${kind.label} متعدد ${money(a)} من ${s.name} (${chosen.size} دين" + (if (made.isNotEmpty()) "، وصل ${receiptNoOf(now)}" else "") + (if (waived > 0) "، أُعفي ${money(waived)}" else "") + ")")
                         saved = made; after = debtAfter; waivedTotal = waived
                         if (made.isNotEmpty() && LocalPrefs.autoPrint(ctx) && LocalPrefs.printer(ctx).isNotEmpty()) {
-                            val r = printText(ctx, multiReceiptText(ctx, b, s, made, debtAfter), qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+                            val r = printText(ctx, multiReceiptText(ctx, b, s, made, debtAfter), qr = s.token.takeIf { it.isNotEmpty() }?.let { statementLink(it) })
                             android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }

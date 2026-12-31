@@ -101,7 +101,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
     val myPays = (b.pays + b.waives).filter { it.subscriberId == s.id }.sortedByDescending { it.createdAt }
     val type = b.types.firstOrNull { it.id == s.typeId }
     val date = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date(s.createdAt))
-    val link = if (s.token.isNotEmpty()) STATEMENT_URL + s.token else ""
+    val link = if (s.token.isNotEmpty()) statementLink(s.token) else ""
 
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         PageTop("معلومات المشترك", onBack, actions = {
@@ -335,7 +335,7 @@ fun SubscriberPage(b: Book, id: String, dao: AppDao, scope: CoroutineScope, read
             },
             onPrint = {
                 scope.launch {
-                    val r = printText(ctx, text, qr = s.token.takeIf { it.isNotEmpty() }?.let { STATEMENT_URL + it })
+                    val r = printText(ctx, text, qr = s.token.takeIf { it.isNotEmpty() }?.let { statementLink(it) })
                     android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
