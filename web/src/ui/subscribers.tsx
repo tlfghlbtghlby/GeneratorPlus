@@ -341,6 +341,9 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
   const [typeId, setTypeId] = useState(cur?.typeId ?? b.types[0]?.id ?? ''), [phone, setPhone] = useState(cur?.phone ?? '')
   const [off, setOff] = useState(cur ? isOff(cur) : false), [note, setNote] = useState(plainNote(cur?.note ?? '')), [house, setHouse] = useState(cur?.houseNumber ?? '')
   const [dd, setDd] = useState(c0.getDate()), [mm, setMm] = useState(c0.getMonth() + 1), [yy, setYy] = useState(c0.getFullYear())
+  // billing starts in the month of the join date (stored as the 1st of that month) or in the next month (the default)
+  const [fromThis, setFromThis] = useState(!!cur && c0.getDate() === 1)
+  const imported = !!cur && !!autoFrom(cur.note)
   const [sheet, setSheet] = useState(false), [pick, setPick] = useState('')
   const [boardId, setBoardId] = useState(cur?.boardId ?? presetBoard), [fuseId, setFuseId] = useState(cur?.fuseId ?? presetFuse)
   const [err, setErr] = useState('')
@@ -358,7 +361,8 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
     if (a <= 0 && g <= 0 && fx <= 0) return setErr('اكتب عدد الامبيرات')
     if (!typeId) return setErr('اختر الاشتراك (أضف اشتراكاً من الإعدادات أولاً)')
     const last = new Date(yy, mm, 0).getDate()
-    const created = new Date(yy, mm - 1, Math.min(dd, last), 12, 0, 0).getTime()
+    const day = imported ? Math.min(dd, last) : fromThis ? 1 : dd === 1 ? 2 : Math.min(dd, last)
+    const created = new Date(yy, mm - 1, day, 12, 0, 0).getTime()
     const sr = +serial || 0, now = Date.now()
     ActLog.add((cur ? 'تعديل مشترك: ' : 'إضافة مشترك: ') + name.trim())
     if (!cur) await put('subscribers', { id: uuid(), serial: sr || await nextSerial(), name: name.trim(), phone: phone.trim(), amps: a, typeId, note: withOff(note, off), createdAt: created, token: '', boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), ...base(now) } as SubscriberE)
@@ -390,6 +394,14 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
         <FormField icon="📞" label="رقم الهاتف" value={phone} onChange={setPhone} phone max={11} counter />
         <b style={{ fontSize: '1.0625rem', marginTop: 4 }}>تاريخ الاشتراك</b>
         <DateSelects y={yy} m={mm} d={dd} setY={setYy} setM={setMm} setD={setDd} years={Array.from({ length: 8 }, (_, i) => y0 + 1 - i)} />
+        {!imported && <>
+          <b style={{ fontSize: '.9375rem' }}>يبدأ حساب المشترك من</b>
+          <div className="row gap12">
+            <Btn kind={fromThis ? 'out' : ''} full onClick={() => setFromThis(false)}>الشهر القادم</Btn>
+            <Btn kind={fromThis ? '' : 'out'} full onClick={() => setFromThis(true)}>هذا الشهر</Btn>
+          </div>
+          {fromThis && <div className="sub" style={{ fontSize: '.75rem' }}>يُحسب عليه من أول الشهر الذي اخترته، ويُسجَّل تاريخ اشتراكه أول ذلك الشهر.</div>}
+        </>}
         <FormField icon="🏠" label="رقم الدار (اختياري)" value={house} onChange={setHouse} max={30} />
         <FormField icon="📝" label="الملاحظات" value={note} onChange={setNote} max={200} lines={3} />
         {err && <b className="err">{err}</b>}
