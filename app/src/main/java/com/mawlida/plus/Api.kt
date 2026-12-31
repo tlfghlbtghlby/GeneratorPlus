@@ -94,15 +94,62 @@ class Api(private val appCtx: Context) {
         set(v) { field = v; syncMe() }
     var email: String = ""
 
+    // ----- private cloud: when the owner's account was moved, the data tables live on a project of their own -----
+    // Sign-in, passwords, the subscription and accountant management always stay on the central cloud.
+    @Volatile private var cloudUrl: String? = prefs.getString("cl_url", null)
+    @Volatile private var cloudAnon: String? = prefs.getString("cl_anon", null)
+    @Volatile private var cloudToken: String? = null
+    /** Empty for the central cloud; differs per private cloud so that sync progress starts from zero after a move. */
+    fun cloudTag(): String = cloudUrl?.let { "_c" + Integer.toHexString(it.hashCode()) } ?: ""
+    private val dataTables = setOf("boards", "fuses", "sub_types", "amp_prices", "subscribers", "debts", "payments",
+        "manual_debts", "resources", "wallet_entries", "accountants", "activity_log", "ops_entries", "purge_log")
+    private fun saveCloudSession(s: JSONObject) {
+        cloudToken = s.getString("access_token")
+        prefs.edit().putString("cl_refresh", s.getString("refresh_token")).apply()
+    }
+    private suspend fun refreshCloud(): Boolean {
+        val u = cloudUrl ?: return false; val k = cloudAnon ?: return false; val rt = prefs.getString("cl_refresh", null) ?: return false
+        return try {
+            val (code, t) = withContext(Dispatchers.IO) {
+                http.newCall(Request.Builder().url("$u/auth/v1/token?grant_type=refresh_token").header("apikey", k)
+                    .post(JSONObject().put("refresh_token", rt).toString().toRequestBody(json)).build()).execute().use { r -> Pair(r.code, r.body?.string().orEmpty()) }
+            }
+            if (code in 200..299) { saveCloudSession(JSONObject(t)); true } else false
+        } catch (e: Exception) { false }
+    }
+    /** Asks where this login's data lives. Any failure keeps what was known before, so nothing changes for accounts that were not moved. */
+    suspend fun ensureCloud() {
+        try {
+            val (code, t) = raw("POST", "$SUPABASE_URL/functions/v1/cloud-admin", """{"action":"session"}""")
+            if (code !in 200..299) return
+            val o = JSONObject(t)
+            when (o.optString("mode")) {
+                "private" -> {
+                    cloudUrl = o.getString("url"); cloudAnon = o.getString("anon_key")
+                    prefs.edit().putString("cl_url", cloudUrl).putString("cl_anon", cloudAnon).apply()
+                    saveCloudSession(o.getJSONObject("session"))
+                }
+                "central" -> {
+                    cloudUrl = null; cloudAnon = null; cloudToken = null
+                    prefs.edit().remove("cl_url").remove("cl_anon").remove("cl_refresh").apply()
+                }
+            }
+        } catch (e: Exception) { }
+    }
+
     /** Server time minus phone time, in ms (learned from every reply). */
     @Volatile var clockOffset: Long = 0L
 
     private suspend fun raw(
         method: String, url: String, body: String? = null, auth: Boolean = true, prefer: String? = null
     ): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val cu = cloudUrl
+        val toCloud = cu != null && url.startsWith(cu)
+        val key = if (toCloud) cloudAnon ?: SUPABASE_KEY else SUPABASE_KEY
+        val bearer = if (toCloud) cloudToken else token
         val b = Request.Builder().url(url)
-            .header("apikey", SUPABASE_KEY)
-            .header("Authorization", "Bearer " + (if (auth) token ?: SUPABASE_KEY else SUPABASE_KEY))
+            .header("apikey", key)
+            .header("Authorization", "Bearer " + (if (auth) bearer ?: key else key))
         if (prefer != null) b.header("Prefer", prefer)
         val rb = when {
             body != null -> body.toRequestBody(json)
@@ -128,9 +175,15 @@ class Api(private val appCtx: Context) {
         method: String, url: String, body: String? = null, auth: Boolean = true, prefer: String? = null
     ): String {
         var (code, text) = raw(method, url, body, auth, prefer)
-        if (code == 401 && auth && refreshToken() != null && refresh()) {
+        val cu = cloudUrl
+        val toCloud = cu != null && url.startsWith(cu)
+        if (code == 401 && auth && (if (toCloud) refreshCloud() else (refreshToken() != null && refresh()))) {
             val again = raw(method, url, body, auth, prefer)
             code = again.first; text = again.second
+        }
+        if (code == 403 && text.contains("ACCOUNT_MOVED")) {
+            ensureCloud()
+            throw ApiException("تم نقل حسابك إلى خادم جديد. أغلق التطبيق وافتحه من جديد")
         }
         if (code !in 200..299) throw ApiException(errText(text))
         return text
@@ -187,7 +240,7 @@ class Api(private val appCtx: Context) {
         ServerClock.floor = maxOf(ServerClock.floor, prefs.getLong("c_seen", 0L))
         if (refreshToken() == null) return false
         return when (refreshState()) {
-            1 -> true
+            1 -> { ensureCloud(); true }
             0 -> false
             else -> {
                 val id = prefs.getString("uid", null) ?: return false
@@ -224,12 +277,12 @@ class Api(private val appCtx: Context) {
             val (code, t) = raw("POST", "$SUPABASE_URL/functions/v1/login-by-phone",
                 JSONObject().put("phone", who.trim()).put("password", password).toString(), auth = false)
             if (code !in 200..299) throw ApiException("الرقم أو كلمة المرور غير صحيحة")
-            save(JSONObject(t)); return
+            save(JSONObject(t)); ensureCloud(); return
         }
         val email = who
         val r = call("POST", "$SUPABASE_URL/auth/v1/token?grant_type=password",
             JSONObject().put("email", email.trim()).put("password", password).toString(), auth = false)
-        save(JSONObject(r))
+        save(JSONObject(r)); ensureCloud()
     }
 
     /** Returns true when the account is ready to use immediately, false when the email must be confirmed first. */
@@ -356,7 +409,7 @@ class Api(private val appCtx: Context) {
         if (st == 400) throw ApiException(wrong)
         if (st !in 200..299) throw ApiException("تعذر الدخول الآن، حاول مرة أخرى")
         val o = JSONObject(t)
-        save(o.getJSONObject("session"))
+        save(o.getJSONObject("session")); ensureCloud()
         return o.getString("owner_id")
     }
     // ----- permanent accountant codes + sessions -----
@@ -444,6 +497,7 @@ class Api(private val appCtx: Context) {
     fun logout() {
         val t = token
         token = null; userId = null; email = ""
+        cloudUrl = null; cloudAnon = null; cloudToken = null
         synchronized(AutoBackup) { prefs.edit().clear().apply() }
         AutoBackup.pause(appCtx)
         // The next person on this phone starts with no permissions, no board list and no names from the previous login.
@@ -480,7 +534,11 @@ class Api(private val appCtx: Context) {
         return JSONArray(call("GET", rest("purge_log?select=tbl,row_id,purged_at$f&order=purged_at.asc,row_id.asc&limit=1000&offset=$offset")))
     }
 
-    private fun rest(p: String) = "$SUPABASE_URL/rest/v1/$p"
+    private fun rest(p: String): String {
+        val cu = cloudUrl
+        val first = p.substringBefore('?').substringBefore('/')
+        return if (cu != null && first in dataTables) "$cu/rest/v1/$p" else "$SUPABASE_URL/rest/v1/$p"
+    }
 
     private fun parseTime(s: String): Long {
         val f = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)

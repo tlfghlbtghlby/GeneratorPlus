@@ -29,7 +29,7 @@ class SyncState(val running: Boolean = false, val lastOk: Long = 0, val error: S
  * failing are skipped after a few tries; the "sync now" button gives them another chance.
  */
 class SyncEngine(private val api: Api, private val dao: AppDao, ctx: Context, private val limited: Boolean = false, private val db: AppDb? = null) {
-    private val prefs = ctx.getSharedPreferences("sync_${api.userId}" + if (limited) "_acc" else "", Context.MODE_PRIVATE)
+    private val prefs = ctx.getSharedPreferences("sync_${api.userId}" + (if (limited) "_acc" else "") + api.cloudTag(), Context.MODE_PRIVATE)
     init {
         // Subscribers got a public link code later: re-read them once so older rows receive it.
         if (!prefs.getBoolean("tok_v1", false)) prefs.edit().remove("cursor_subscribers").putBoolean("tok_v1", true).apply()

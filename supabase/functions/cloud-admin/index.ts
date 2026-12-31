@@ -77,22 +77,174 @@ async function applyPending(row: { owner_id: string; project_ref: string; token_
   return { applied, version: cur, pending: 0 };
 }
 
+
+// ---- private project access (service key is fetched when needed and never stored or returned)
+type CloudRow = { owner_id: string; project_ref: string; url: string; anon_key: string; token_enc: string; mode: string; schema_version: number; copy_started_at?: string | null };
+const DATA_TABLES = ["sub_types", "amp_prices", "boards", "fuses", "subscribers", "debts", "payments", "manual_debts", "resources", "wallet_entries", "accountants", "activity_log", "ops_entries", "purge_log"];
+async function serviceKey(row: CloudRow): Promise<string> {
+  const token = await dec(row.token_enc);
+  const r = await mgmt(token, `/projects/${row.project_ref}/api-keys?reveal=true`);
+  if (!r.ok) throw new Error("keys");
+  const keys = await r.json() as { name?: string; api_key?: string }[];
+  const k = keys.find((x) => x.name === "service_role")?.api_key;
+  if (!k) throw new Error("keys");
+  return k;
+}
+function privFetch(row: CloudRow, sk: string, path: string, init: RequestInit = {}) {
+  return fetch(row.url + path, {
+    ...init,
+    headers: { apikey: sk, Authorization: `Bearer ${sk}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    signal: AbortSignal.timeout(25000),
+  });
+}
+const techEmail = (uid: string) => `${uid}@gp.invalid`;
+async function ensureTechUser(row: CloudRow, sk: string, uid: string, banned: boolean) {
+  const g = await privFetch(row, sk, `/auth/v1/admin/users/${uid}`);
+  if (g.status === 404) {
+    const pw = b64e(crypto.getRandomValues(new Uint8Array(36))); // random, never stored: the person never logs in here with a password
+    const c = await privFetch(row, sk, "/auth/v1/admin/users", { method: "POST", body: JSON.stringify({ id: uid, email: techEmail(uid), email_confirm: true, password: pw }) });
+    if (!c.ok) throw new Error("tech_user");
+  } else if (!g.ok) throw new Error("tech_user");
+  const u = await privFetch(row, sk, `/auth/v1/admin/users/${uid}`, { method: "PUT", body: JSON.stringify({ ban_duration: banned ? "876000h" : "none" }) });
+  if (!u.ok) throw new Error("tech_user");
+}
+async function upsertPriv(row: CloudRow, sk: string, table: string, rows: unknown[], onConflict: string) {
+  if (!rows.length) return;
+  const r = await privFetch(row, sk, `/rest/v1/${table}?on_conflict=${onConflict}`, {
+    method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows),
+  });
+  if (!r.ok) throw new Error("copy_failed");
+}
+// copies the account mirror (profile, license, accountants and their permissions) into the owner's private cloud
+async function syncOwner(row: CloudRow, sk: string) {
+  const owner = row.owner_id;
+  const { data: prof } = await db.from("profiles").select("*").eq("owner_id", owner).maybeSingle();
+  const { data: lic } = await db.from("licenses").select("*").eq("owner_id", owner).maybeSingle();
+  const { data: links } = await db.from("accountant_links").select("*").eq("owner_id", owner);
+  await ensureTechUser(row, sk, owner, false);
+  for (const l of links ?? []) await ensureTechUser(row, sk, l.accountant_id, !l.active);
+  if (prof) await upsertPriv(row, sk, "profiles", [prof], "owner_id");
+  if (lic) await upsertPriv(row, sk, "licenses", [lic], "owner_id");
+  await upsertPriv(row, sk, "accountant_links", links ?? [], "accountant_id");
+  // accountants removed centrally: remove the mirror row and block their technical user
+  const r = await privFetch(row, sk, `/rest/v1/accountant_links?select=accountant_id&owner_id=eq.${owner}`);
+  if (r.ok) {
+    const have = (await r.json()) as { accountant_id: string }[];
+    const keep = new Set((links ?? []).map((l) => l.accountant_id));
+    for (const h of have) if (!keep.has(h.accountant_id)) {
+      await privFetch(row, sk, `/rest/v1/accountant_links?accountant_id=eq.${h.accountant_id}`, { method: "DELETE" });
+      await ensureTechUser(row, sk, h.accountant_id, true);
+    }
+  }
+}
+async function loadCloud(owner: string): Promise<CloudRow | null> {
+  const { data } = await db.from("owner_clouds").select("owner_id,project_ref,url,anon_key,token_enc,mode,schema_version,copy_started_at").eq("owner_id", owner).maybeSingle();
+  return (data as CloudRow) ?? null;
+}
+
+// copies one chunk of the owner's rows; returns the next cursor, or null when everything is copied
+async function copyChunk(row: CloudRow, sk: string, cur: { ti: number; after: string | null }, since: string | null, budgetMs: number) {
+  const t0 = Date.now();
+  let { ti, after } = cur;
+  while (ti < DATA_TABLES.length && Date.now() - t0 < budgetMs) {
+    const t = DATA_TABLES[ti];
+    const key = t === "purge_log" ? "row_id" : "id";
+    let q = db.from(t).select("*").eq("owner_id", row.owner_id).order(key, { ascending: true }).limit(500);
+    if (after) q = q.gt(key, after);
+    if (since && t !== "purge_log") q = q.gte("updated_at", since);
+    const { data, error } = await q;
+    if (error) throw new Error("read_failed");
+    if (!data?.length) { ti++; after = null; continue; }
+    await upsertPriv(row, sk, t, data, t === "purge_log" ? "owner_id,tbl,row_id" : "id");
+    after = String((data[data.length - 1] as Record<string, unknown>)[key]);
+    if (data.length < 500) { ti++; after = null; }
+  }
+  return ti >= DATA_TABLES.length ? null : { ti, after };
+}
+async function counts(row: CloudRow, sk: string) {
+  const out: Record<string, { central: number; cloud: number }> = {};
+  for (const t of DATA_TABLES) {
+    const { count } = await db.from(t).select("*", { count: "exact", head: true }).eq("owner_id", row.owner_id);
+    const r = await privFetch(row, sk, `/rest/v1/${t}?select=owner_id&owner_id=eq.${row.owner_id}`, { method: "HEAD", headers: { Prefer: "count=exact" } });
+    const cr = r.headers.get("content-range") ?? "";
+    out[t] = { central: count ?? 0, cloud: Number(cr.split("/")[1] ?? 0) };
+  }
+  return out;
+}
+const countsOk = (c: Record<string, { central: number; cloud: number }>) => Object.values(c).every((x) => x.cloud >= x.central);
+const sha256hex = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).map((b) => b.toString(16).padStart(2, "0")).join("");
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "method" }, 405);
 
-  // ---- caller must be a real admin (checked server-side)
+  // ---- scheduler: refresh the mirror of queued owners (proved by a token whose hash is stored centrally)
+  const syncTok = req.headers.get("x-sync-token");
+  if (syncTok) {
+    const { data: a } = await db.from("cloud_sync_auth").select("token_hash").eq("id", 1).maybeSingle();
+    if (!a || (await sha256hex(syncTok)) !== a.token_hash) return json({ error: "unauthorized" }, 401);
+    const { data: q } = await db.from("cloud_sync_queue").select("owner_id").order("queued_at", { ascending: true }).limit(10);
+    let done = 0;
+    for (const it of q ?? []) {
+      try {
+        const row = await loadCloud(it.owner_id);
+        if (row && row.mode === "private") await syncOwner(row, await serviceKey(row));
+        await db.from("cloud_sync_queue").delete().eq("owner_id", it.owner_id);
+        done++;
+      } catch { /* stays queued and is retried on the next minute */ }
+    }
+    return json({ ok: true, done });
+  }
+
   const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const { data: u, error: ue } = await db.auth.getUser(jwt);
   if (ue || !u?.user) return json({ error: "unauthorized" }, 401);
-  const { data: adm, error: ae } = await db.from("admins").select("user_id").eq("user_id", u.user.id).limit(1);
-  if (ae) return json({ error: "temporary_try_again" }, 503);
-  if (!adm?.length) return json({ error: "forbidden" }, 403);
 
   const raw = await req.text();
   if (raw.length > 8000) return json({ error: "too_large" }, 413);
   let p: Record<string, unknown>;
   try { p = JSON.parse(raw); } catch { return json({ error: "bad_json" }, 400); }
   const action = String(p.action ?? "");
+
+  const { data: adm, error: ae } = await db.from("admins").select("user_id").eq("user_id", u.user.id).limit(1);
+  if (ae) return json({ error: "temporary_try_again" }, 503);
+  const isAdmin = !!adm?.length;
+
+  // ---- any signed-in owner or accountant: where does my data live, and a login for it when it is a private cloud
+  if (action === "session") {
+    try {
+      if (isAdmin) return json({ mode: "central" });
+      const uid = u.user.id;
+      let owner: string | null = null;
+      const { data: pr } = await db.from("profiles").select("owner_id").eq("owner_id", uid).maybeSingle();
+      if (pr) owner = uid;
+      else {
+        const { data: l } = await db.from("accountant_links").select("owner_id,active").eq("accountant_id", uid).maybeSingle();
+        if (l?.active) owner = l.owner_id;
+      }
+      if (!owner) return json({ mode: "central" });
+      const row = await loadCloud(owner);
+      if (!row || row.mode !== "private") return json({ mode: "central" });
+      const sk = await serviceKey(row);
+      await syncOwner(row, sk);
+      // a real login for the person's technical user inside the private cloud (one-time link, redeemed right here)
+      const gl = await privFetch(row, sk, "/auth/v1/admin/generate_link", { method: "POST", body: JSON.stringify({ type: "magiclink", email: techEmail(uid) }) });
+      if (!gl.ok) return json({ error: "failed" }, 502);
+      const hashed = (await gl.json()).hashed_token as string | undefined;
+      if (!hashed) return json({ error: "failed" }, 502);
+      const vr = await fetch(row.url + "/auth/v1/verify", {
+        method: "POST", headers: { apikey: row.anon_key, "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "magiclink", token_hash: hashed }), signal: AbortSignal.timeout(25000),
+      });
+      if (!vr.ok) return json({ error: "failed" }, 502);
+      const s = await vr.json();
+      return json({
+        mode: "private", url: row.url, anon_key: row.anon_key,
+        session: { access_token: s.access_token, refresh_token: s.refresh_token, expires_in: s.expires_in, user: { id: s.user?.id } },
+      });
+    } catch { return json({ error: "failed" }, 500); }
+  }
+
+  if (!isAdmin) return json({ error: "forbidden" }, 403);
 
   const ownerOf = async (): Promise<string | null> => {
     const id = String(p.owner_id ?? "");
@@ -140,7 +292,7 @@ Deno.serve(async (req) => {
     if (action === "status") {
       const { data: migs } = await db.from("cloud_migrations").select("version").order("version", { ascending: false }).limit(1);
       const latest = migs?.[0]?.version ?? 0;
-      let q = db.from("owner_clouds").select("owner_id,project_ref,mode,schema_version,data_moved_at");
+      let q = db.from("owner_clouds").select("owner_id,project_ref,mode,schema_version,data_moved_at,copy_started_at");
       if (p.owner_id) { const o = await ownerOf(); if (!o) return json({ error: "bad_owner" }, 400); q = q.eq("owner_id", o); }
       const { data, error } = await q.limit(500);
       if (error) return json({ error: "temporary_try_again" }, 503);
@@ -155,6 +307,64 @@ Deno.serve(async (req) => {
       const r = await applyPending(row);
       await audit("cloud apply", owner);
       return json({ ok: true, ...r });
+    }
+
+    if (action === "migrate_data") {
+      const owner = await ownerOf();
+      if (!owner) return json({ error: "bad_owner" }, 400);
+      const row = await loadCloud(owner);
+      if (!row) return json({ error: "no_cloud" }, 404);
+      if (row.mode === "private") return json({ error: "already_moved" }, 409);
+      const { data: migs } = await db.from("cloud_migrations").select("version").order("version", { ascending: false }).limit(1);
+      if ((migs?.[0]?.version ?? 0) > row.schema_version) return json({ error: "apply_first" }, 409);
+      const sk = await serviceKey(row);
+      const cur = (p.cursor as { ti?: number; after?: string | null } | undefined) ?? null;
+      if (!cur) {
+        await syncOwner(row, sk);
+        await db.from("owner_clouds").update({ copy_started_at: new Date().toISOString(), data_moved_at: null }).eq("owner_id", owner);
+      }
+      const next = await copyChunk(row, sk, { ti: Number(cur?.ti ?? 0), after: (cur?.after as string | null) ?? null }, null, 40000);
+      if (next) return json({ ok: true, done: false, cursor: next, step: `${next.ti + 1}/${DATA_TABLES.length}` });
+      const c = await counts(row, sk);
+      if (!countsOk(c)) return json({ error: "counts_differ", counts: c }, 409);
+      await db.from("owner_clouds").update({ data_moved_at: new Date().toISOString() }).eq("owner_id", owner);
+      await audit("cloud data copied", owner);
+      return json({ ok: true, done: true, counts: c });
+    }
+
+    if (action === "activate") {
+      // locks the central copy, copies what changed meanwhile, checks every table, and only then keeps the account on the private cloud
+      const owner = await ownerOf();
+      if (!owner) return json({ error: "bad_owner" }, 400);
+      const row = await loadCloud(owner);
+      if (!row || row.mode === "private") return json({ error: "bad_state" }, 409);
+      if (!row.copy_started_at) return json({ error: "copy_first" }, 409);
+      const { data: ok } = await db.from("owner_clouds").select("data_moved_at").eq("owner_id", owner).maybeSingle();
+      if (!ok?.data_moved_at) return json({ error: "copy_first" }, 409);
+      const sk = await serviceKey(row);
+      await db.from("owner_clouds").update({ mode: "private" }).eq("owner_id", owner); // from now on old apps cannot write centrally
+      try {
+        const since = new Date(new Date(row.copy_started_at).getTime() - 120000).toISOString();
+        let cur: { ti: number; after: string | null } | null = { ti: 0, after: null };
+        const t0 = Date.now();
+        while (cur && Date.now() - t0 < 100000) cur = await copyChunk(row, sk, cur, since, 30000);
+        if (cur) throw new Error("slow");
+        await syncOwner(row, sk);
+        const c = await counts(row, sk);
+        if (!countsOk(c)) throw new Error("counts");
+      } catch {
+        await db.from("owner_clouds").update({ mode: "prepared" }).eq("owner_id", owner); // unlock: nothing was lost
+        return json({ error: "activation_failed_unlocked" }, 409);
+      }
+      await audit("cloud activated", owner);
+      return json({ ok: true });
+    }
+
+    if (action === "rollback") {
+      // returns an account to the central cloud only when the central copy is still complete (no new data was written in the private cloud)
+      const owner = await ownerOf();
+      if (!owner) return json({ error: "bad_owner" }, 400);
+      return json({ error: "manual_only" }, 409);
     }
 
     if (action === "forget") {

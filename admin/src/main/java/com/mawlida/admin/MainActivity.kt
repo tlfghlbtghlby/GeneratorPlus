@@ -490,6 +490,8 @@ fun OwnerSheet(api: Api, o: Owner, scope: CoroutineScope, onClose: () -> Unit, r
             OutlinedButton({ askTrash = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
                 Text("🗑 حذف الحساب", color = MaterialTheme.colorScheme.error)
             }
+            androidx.compose.material3.Divider(Modifier.padding(vertical = 16.dp))
+            CloudSection(api, o, scope)
         }
     }
 }
@@ -905,4 +907,80 @@ fun RetentionTab(api: Api, owners: List<Owner>, scope: kotlinx.coroutines.Corout
             }
         }
     }
+}
+
+
+/** Private cloud of one owner: connect a project, push the pending changes, then move the data. */
+@Composable
+fun CloudSection(api: Api, o: Owner, scope: CoroutineScope) {
+    var info by remember { mutableStateOf<Api.CloudInfo?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var tok by remember { mutableStateOf("") }
+    var askMove by remember { mutableStateOf(false) }
+
+    fun load() { scope.launch { try { info = api.cloudStatus(o.id) } catch (e: ApiException) { err = e.message ?: "" }; loaded = true } }
+    LaunchedEffect(o.id) { load() }
+    fun act(ok: String, block: suspend () -> Unit) {
+        busy = true; err = ""; msg = ""
+        scope.launch {
+            try { block(); msg = ok } catch (e: ApiException) { err = e.message ?: "حدث خطأ" }
+            try { info = api.cloudStatus(o.id) } catch (_: Exception) { }
+            busy = false
+        }
+    }
+
+    if (askMove) AlertDialog(
+        onDismissRequest = { askMove = false },
+        title = { Text("اعتماد النقل") },
+        text = { Text("سيُمنع تطبيق هذا المالك القديم من الكتابة على السحابة المركزية، وتنتقل بياناته إلى سحابته. إذا لم تتطابق الأعداد يتراجع النقل تلقائياً ولا يُفقد شيء.") },
+        confirmButton = { TextButton({ askMove = false; act("تم النقل. الحساب الآن على سحابته الخاصة.") { api.cloudActivate(o.id) } }) { Text("اعتماد") } },
+        dismissButton = { TextButton({ askMove = false }) { Text("إلغاء") } })
+
+    Text("السحابة الخاصة", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(8.dp))
+    if (!loaded) { Text("جارٍ التحميل…"); return }
+    val c = info
+    if (c == null) {
+        Text("هذا الحساب على السحابة المركزية (الفترة التجريبية). لنقله اربطه بمشروع Supabase فارغ.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(url, { url = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("رابط المشروع") }, placeholder = { Text("https://xxxxxxxxxxxxxxxxxxxx.supabase.co") })
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(tok, { tok = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("مفتاح الوصول للمشروع") },
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        Spacer(Modifier.height(8.dp))
+        Button({ act("تم الربط. الآن اضغط «رفع التعديلات».") { api.cloudSave(o.id, url, tok); tok = "" } },
+            enabled = !busy && url.startsWith("https://") && tok.length >= 20, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("ربط السحابة") }
+    } else if (c.mode == "private") {
+        Pill("على سحابته الخاصة", GreenC)
+        Spacer(Modifier.height(8.dp))
+        Button({ act(if (c.pending > 0) "تم رفع التعديلات" else "لا توجد تعديلات جديدة") { api.cloudApply(o.id) } },
+            enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
+            Text(if (c.pending > 0) "رفع التعديلات (${c.pending})" else "رفع التعديلات")
+        }
+    } else {
+        Text(when {
+            c.pending > 0 -> "مرتبط. ينتظر رفع ${c.pending} تعديل قبل نقل البيانات."
+            c.dataMoved -> "البيانات منسوخة ومطابقة. اضغط «اعتماد النقل» لتحويل الحساب."
+            else -> "مرتبط والتعديلات مرفوعة. يمكنك الآن نقل بياناته."
+        }, fontSize = 14.sp)
+        Spacer(Modifier.height(8.dp))
+        Button({ act("تم رفع التعديلات") { api.cloudApply(o.id) } }, enabled = !busy,
+            modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("رفع التعديلات" + if (c.pending > 0) " (${c.pending})" else "") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton({ act("تم نسخ البيانات وتطابقت الأعداد") { api.cloudCopyData(o.id) { s -> msg = "جارٍ النسخ… $s" } } },
+            enabled = !busy && c.pending == 0, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("نقل بياناته") }
+        if (c.dataMoved) {
+            Spacer(Modifier.height(8.dp))
+            Button({ askMove = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("اعتماد النقل") }
+        }
+        Spacer(Modifier.height(8.dp))
+        TextButton({ act("تم فصل السحابة") { api.cloudForget(o.id) } }, enabled = !busy) { Text("فصل السحابة", color = MaterialTheme.colorScheme.error) }
+    }
+    if (busy) { Spacer(Modifier.height(8.dp)); androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()) }
+    if (msg.isNotEmpty()) { Spacer(Modifier.height(6.dp)); Text(msg, fontSize = 14.sp) }
+    if (err.isNotEmpty()) { Spacer(Modifier.height(6.dp)); Text(err, color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
 }

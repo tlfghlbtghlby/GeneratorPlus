@@ -265,4 +265,39 @@ class Api(ctx: Context) {
     suspend fun decideRetention(ownerId: String, approve: Boolean, months: Int) {
         call("POST", rest("rpc/admin_decide_retention"), JSONObject().put("p_owner", ownerId).put("p_approve", approve).put("p_months", months).toString())
     }
+
+    // ----- private clouds (admin only; the server never returns the saved access token) -----
+    class CloudInfo(val mode: String, val pending: Int, val dataMoved: Boolean, val copying: Boolean)
+    private suspend fun cloudCall(o: JSONObject): JSONObject {
+        val t = call("POST", "$SUPABASE_URL/functions/v1/cloud-admin", o.toString())
+        return JSONObject(t)
+    }
+    /** null = this owner has no private cloud yet (stays on the central cloud). */
+    suspend fun cloudStatus(ownerId: String): CloudInfo? {
+        val r = cloudCall(JSONObject().put("action", "status").put("owner_id", ownerId))
+        val a = r.optJSONArray("clouds") ?: return null
+        if (a.length() == 0) return null
+        val c = a.getJSONObject(0)
+        return CloudInfo(c.optString("mode"), c.optInt("pending"), !c.isNull("data_moved_at"), !c.isNull("copy_started_at") && c.isNull("data_moved_at"))
+    }
+    suspend fun cloudSave(ownerId: String, url: String, accessToken: String) {
+        cloudCall(JSONObject().put("action", "save").put("owner_id", ownerId).put("url", url).put("access_token", accessToken))
+    }
+    /** Pushes the pending schema changes to the owner's private cloud; returns how many were applied. */
+    suspend fun cloudApply(ownerId: String): Int =
+        cloudCall(JSONObject().put("action", "apply").put("owner_id", ownerId)).optInt("applied")
+    /** Copies the owner's data in chunks until finished. [progress] gets e.g. "3/14". */
+    suspend fun cloudCopyData(ownerId: String, progress: (String) -> Unit) {
+        var cursor: JSONObject? = null
+        while (true) {
+            val o = JSONObject().put("action", "migrate_data").put("owner_id", ownerId)
+            if (cursor != null) o.put("cursor", cursor)
+            val r = cloudCall(o)
+            if (r.optBoolean("done")) return
+            cursor = r.getJSONObject("cursor"); progress(r.optString("step"))
+        }
+    }
+    /** Moves the account for good: locks the central copy, copies the last changes, checks every table. */
+    suspend fun cloudActivate(ownerId: String) { cloudCall(JSONObject().put("action", "activate").put("owner_id", ownerId)) }
+    suspend fun cloudForget(ownerId: String) { cloudCall(JSONObject().put("action", "forget").put("owner_id", ownerId)) }
 }
