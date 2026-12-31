@@ -61,8 +61,14 @@ async function currentVersion(token: string, ref: string): Promise<number> {
   return Number(rows?.[0]?.v ?? 0);
 }
 
+async function hardenAuth(token: string, ref: string) {
+  const r = await mgmt(token, `/projects/${ref}/config/auth`, { method: "PATCH", body: JSON.stringify({ disable_signup: true }) });
+  if (!r.ok) throw new Error("harden_failed");
+}
+
 async function applyPending(row: { owner_id: string; project_ref: string; token_enc: string; schema_version: number }) {
   const token = await dec(row.token_enc);
+  await hardenAuth(token, row.project_ref); // nobody can sign up on a private cloud; users are created only by the central cloud
   const { data: migs } = await db.from("cloud_migrations").select("version,name,sql").order("version", { ascending: true });
   let cur = await currentVersion(token, row.project_ref);
   let applied = 0;
@@ -85,8 +91,8 @@ async function serviceKey(row: CloudRow): Promise<string> {
   const token = await dec(row.token_enc);
   const r = await mgmt(token, `/projects/${row.project_ref}/api-keys?reveal=true`);
   if (!r.ok) throw new Error("keys");
-  const keys = await r.json() as { name?: string; api_key?: string }[];
-  const k = keys.find((x) => x.name === "service_role")?.api_key;
+  const keys = await r.json() as { name?: string; type?: string; api_key?: string }[];
+  const k = (keys.find((x) => x.name === "service_role") ?? keys.find((x) => x.type === "secret"))?.api_key;
   if (!k) throw new Error("keys");
   return k;
 }
@@ -273,7 +279,7 @@ Deno.serve(async (req) => {
       const kr = await mgmt(token, `/projects/${ref}/api-keys`);
       if (!kr.ok) return json({ error: "token_rejected" }, 400);
       const keys = await kr.json() as { name?: string; type?: string; api_key?: string }[];
-      const anon = keys.find((k) => k.name === "anon")?.api_key ?? keys.find((k) => k.type === "legacy" && k.name === "anon")?.api_key;
+      const anon = (keys.find((k) => k.name === "anon") ?? keys.find((k) => k.type === "publishable"))?.api_key;
       if (!anon) return json({ error: "no_public_key" }, 400);
       // the project must not be this central project
       if (url === (Deno.env.get("SUPABASE_URL") ?? "")) return json({ error: "same_project" }, 400);
