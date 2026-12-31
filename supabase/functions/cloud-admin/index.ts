@@ -62,13 +62,16 @@ async function currentVersion(token: string, ref: string): Promise<number> {
 }
 
 async function hardenAuth(token: string, ref: string) {
+  // nobody can sign up on a private cloud: its users are created only by the central cloud
   const r = await mgmt(token, `/projects/${ref}/config/auth`, { method: "PATCH", body: JSON.stringify({ disable_signup: true }) });
   if (!r.ok) throw new Error("harden_failed");
+  // shorter-lived access tokens, so a login that was cut centrally stops working here soon too (best effort; the default also works)
+  await mgmt(token, `/projects/${ref}/config/auth`, { method: "PATCH", body: JSON.stringify({ jwt_exp: 1800 }) }).catch(() => null);
 }
 
 async function applyPending(row: { owner_id: string; project_ref: string; token_enc: string; schema_version: number }) {
   const token = await dec(row.token_enc);
-  await hardenAuth(token, row.project_ref); // nobody can sign up on a private cloud; users are created only by the central cloud
+  await hardenAuth(token, row.project_ref);
   const { data: migs } = await db.from("cloud_migrations").select("version,name,sql").order("version", { ascending: true });
   let cur = await currentVersion(token, row.project_ref);
   let applied = 0;
@@ -178,6 +181,18 @@ async function counts(row: CloudRow, sk: string) {
   return out;
 }
 const countsOk = (c: Record<string, { central: number; cloud: number }>) => Object.values(c).every((x) => x.cloud >= x.central);
+async function wipeCloud(token: string, ref: string, owner: string) {
+  if (!UUID.test(owner)) throw new Error("bad_owner");
+  const tables = DATA_TABLES.map((x) => `'${x}'`).join(",");
+  await runSql(token, ref, `do $$ declare t text; begin
+    foreach t in array array[${tables}] loop execute format('delete from public.%I where owner_id = %L', t, '${owner}'); end loop;
+  end $$;
+  with a as (select accountant_id as id from public.accountant_links where owner_id = '${owner}')
+  delete from auth.users where id = '${owner}' or id in (select id from a);
+  delete from public.accountant_links where owner_id = '${owner}';
+  delete from public.licenses where owner_id = '${owner}';
+  delete from public.profiles where owner_id = '${owner}';`);
+}
 const sha256hex = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).map((b) => b.toString(16).padStart(2, "0")).join("");
 
 Deno.serve(async (req) => {
@@ -198,7 +213,16 @@ Deno.serve(async (req) => {
         done++;
       } catch { /* stays queued and is retried on the next minute */ }
     }
-    return json({ ok: true, done });
+    const { data: pq } = await db.from("cloud_purge_queue").select("owner_id,project_ref,token_enc").order("queued_at", { ascending: true }).limit(5);
+    let wiped = 0;
+    for (const it of pq ?? []) {
+      try {
+        await wipeCloud(await dec(it.token_enc), it.project_ref, it.owner_id);
+        await db.from("cloud_purge_queue").delete().eq("owner_id", it.owner_id);
+        wiped++;
+      } catch { /* stays queued and is retried on the next minute */ }
+    }
+    return json({ ok: true, done, wiped });
   }
 
   const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
@@ -230,9 +254,21 @@ Deno.serve(async (req) => {
       if (!owner) return json({ mode: "central" });
       const row = await loadCloud(owner);
       if (!row || row.mode !== "private") return json({ mode: "central" });
+      // at most 20 logins per 10 minutes per person
+      const nowMs = Date.now();
+      const { data: rl } = await db.from("cloud_session_rate").select("window_start,n").eq("user_id", uid).maybeSingle();
+      if (rl && nowMs - new Date(rl.window_start).getTime() < 600000) {
+        if (rl.n >= 20) return json({ error: "too_many" }, 429);
+        await db.from("cloud_session_rate").update({ n: rl.n + 1 }).eq("user_id", uid);
+      } else {
+        await db.from("cloud_session_rate").upsert({ user_id: uid, window_start: new Date(nowMs).toISOString(), n: 1 }, { onConflict: "user_id" });
+      }
       const sk = await serviceKey(row);
-      await syncOwner(row, sk);
-      // a real login for the person's technical user inside the private cloud (one-time link, redeemed right here)
+      const { data: queued } = await db.from("cloud_sync_queue").select("owner_id").eq("owner_id", owner).maybeSingle();
+      if (queued) { await syncOwner(row, sk); await db.from("cloud_sync_queue").delete().eq("owner_id", owner); }
+      else await ensureTechUser(row, sk, uid, false);
+      // a real login for the person's technical user inside the private cloud (one-time link, redeemed right here).
+      // No refresh token is handed out: the app asks here again when the short-lived login ends, so cutting the central login cuts this one too.
       const gl = await privFetch(row, sk, "/auth/v1/admin/generate_link", { method: "POST", body: JSON.stringify({ type: "magiclink", email: techEmail(uid) }) });
       if (!gl.ok) return json({ error: "failed" }, 502);
       const hashed = (await gl.json()).hashed_token as string | undefined;
@@ -243,10 +279,7 @@ Deno.serve(async (req) => {
       });
       if (!vr.ok) return json({ error: "failed" }, 502);
       const s = await vr.json();
-      return json({
-        mode: "private", url: row.url, anon_key: row.anon_key,
-        session: { access_token: s.access_token, refresh_token: s.refresh_token, expires_in: s.expires_in, user: { id: s.user?.id } },
-      });
+      return json({ mode: "private", url: row.url, anon_key: row.anon_key, session: { access_token: s.access_token, expires_in: s.expires_in } });
     } catch { return json({ error: "failed" }, 500); }
   }
 
@@ -273,6 +306,15 @@ Deno.serve(async (req) => {
       const m = URL_RE.exec(url);
       if (!m || token.length < 20 || token.length > 300) return json({ error: "bad_input" }, 400);
       const ref = m[1];
+      // only a token scoped in the dashboard (starts with sbp_fc), never a full-access one
+      if (!token.startsWith("sbp_fc")) return json({ error: "token_not_scoped" }, 400);
+      // and it must not be able to reach the central project (when the token cannot list projects at all, that is fine)
+      const lp = await mgmt(token, "/projects");
+      if (lp.ok) {
+        const all = (await lp.json()) as { id?: string; ref?: string }[];
+        const central = (Deno.env.get("SUPABASE_URL") ?? "").replace(/^https:\/\//, "").split(".")[0];
+        if (Array.isArray(all) && all.some((x) => (x.ref ?? x.id) === central)) return json({ error: "token_too_broad" }, 400);
+      }
       // the token must really control this project
       const chk = await mgmt(token, `/projects/${ref}`);
       if (!chk.ok) return json({ error: "token_rejected" }, 400);

@@ -103,19 +103,15 @@ class Api(private val appCtx: Context) {
     fun cloudTag(): String = cloudUrl?.let { "_c" + Integer.toHexString(it.hashCode()) } ?: ""
     private val dataTables = setOf("boards", "fuses", "sub_types", "amp_prices", "subscribers", "debts", "payments",
         "manual_debts", "resources", "wallet_entries", "accountants", "activity_log", "ops_entries", "purge_log")
-    private fun saveCloudSession(s: JSONObject) {
-        cloudToken = s.getString("access_token")
-        prefs.edit().putString("cl_refresh", s.getString("refresh_token")).apply()
-    }
+    private fun saveCloudSession(s: JSONObject) { cloudToken = s.getString("access_token") }
+    /** The private login is short-lived and has no refresh token: a new one is requested from the central cloud, which only answers while the central login is valid. */
     private suspend fun refreshCloud(): Boolean {
-        val u = cloudUrl ?: return false; val k = cloudAnon ?: return false; val rt = prefs.getString("cl_refresh", null) ?: return false
-        return try {
-            val (code, t) = withContext(Dispatchers.IO) {
-                http.newCall(Request.Builder().url("$u/auth/v1/token?grant_type=refresh_token").header("apikey", k)
-                    .post(JSONObject().put("refresh_token", rt).toString().toRequestBody(json)).build()).execute().use { r -> Pair(r.code, r.body?.string().orEmpty()) }
-            }
-            if (code in 200..299) { saveCloudSession(JSONObject(t)); true } else false
-        } catch (e: Exception) { false }
+        val before = cloudToken
+        ensureCloud()
+        if (cloudToken != null && cloudToken != before) return true
+        // the central login itself may have expired: renew it first, then ask again
+        if (refreshToken() != null && refresh()) ensureCloud()
+        return cloudToken != null && cloudToken != before
     }
     /** Asks where this login's data lives. Any failure keeps what was known before, so nothing changes for accounts that were not moved. */
     suspend fun ensureCloud() {
@@ -125,13 +121,16 @@ class Api(private val appCtx: Context) {
             val o = JSONObject(t)
             when (o.optString("mode")) {
                 "private" -> {
-                    cloudUrl = o.getString("url"); cloudAnon = o.getString("anon_key")
+                    // only a project address of the exact expected shape is ever trusted
+                    val u = o.getString("url")
+                    if (!Regex("^https://[a-z0-9]{20}\\.supabase\\.co$").matches(u)) return
+                    cloudUrl = u; cloudAnon = o.getString("anon_key")
                     prefs.edit().putString("cl_url", cloudUrl).putString("cl_anon", cloudAnon).apply()
                     saveCloudSession(o.getJSONObject("session"))
                 }
                 "central" -> {
                     cloudUrl = null; cloudAnon = null; cloudToken = null
-                    prefs.edit().remove("cl_url").remove("cl_anon").remove("cl_refresh").apply()
+                    prefs.edit().remove("cl_url").remove("cl_anon").apply()
                 }
             }
         } catch (e: Exception) { }
