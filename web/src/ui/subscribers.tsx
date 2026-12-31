@@ -48,7 +48,13 @@ export function SubscribersTab({ readOnly, canAdd }: { readOnly: boolean; canAdd
         case 'BOARD': return (boardName[x.boardId] ?? '').localeCompare(boardName[y.boardId] ?? '', 'ar') || x.serial - y.serial
       }
     }
-    l = [...l].sort(cmp); return view.desc ? l.reverse() : l
+    l = [...l].sort(cmp); if (view.desc) l.reverse()
+    // while searching, the closest match comes first (exact name/number, then a name that contains it, then a phone number); the chosen order is kept inside each group
+    if (ql) {
+      const rank = (s: SubscriberE) => (s.name.toLowerCase() === ql || String(s.serial) === ql || s.name.toLowerCase().split(' ').includes(ql) ? 0 : s.name.toLowerCase().includes(ql) ? 1 : 2)
+      l = l.map((s, i) => ({ s, i })).sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i).map(x => x.s)
+    }
+    return l
   }, [b, q, view, stateOf, debtOf, boardName])
   const ch = useChunk(list, 40, q + JSON.stringify(view))
 
@@ -262,7 +268,7 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
       {detail && (() => {
         const p = detail
         const grp = myPays.filter(x => x.createdAt === p.createdAt && x.subscriberId === p.subscriberId)
-        const due = all.find(c => c.month.slice(0, 7) === p.month.slice(0, 7) && !c.manualId)?.due ?? 0
+        const due = all.filter(c => c.month.slice(0, 7) === p.month.slice(0, 7) && !c.manualId).reduce((t, c) => t + c.due, 0)
         const who = !p.createdBy || p.createdBy === Me.owner ? 'المالك' : (Me.names[p.createdBy]?.trim() || 'محاسب')
         const text = grp.length > 1 ? multiReceiptText(b, s, grp, b.debtTotal(s)) :
           receiptText('مولدة+', s.name, money(p.amount), monthLabel(p.month), { serial: s.serial, amps: s.amps, ampPrice: b.priceAt(s.typeId, p.month), debt: b.debtTotal(s), sub: s, book: b, at: p.createdAt, acct: who !== 'المالك' ? who : '' })
