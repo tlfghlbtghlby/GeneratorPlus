@@ -342,7 +342,7 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
   const [off, setOff] = useState(cur ? isOff(cur) : false), [note, setNote] = useState(plainNote(cur?.note ?? '')), [house, setHouse] = useState(cur?.houseNumber ?? '')
   const [dd, setDd] = useState(c0.getDate()), [mm, setMm] = useState(c0.getMonth() + 1), [yy, setYy] = useState(c0.getFullYear())
   // billing starts in the month of the join date (stored as the 1st of that month) or in the next month (the default)
-  const [fromThis, setFromThis] = useState(!!cur && c0.getDate() === 1)
+  const [fromThis, setFromThis] = useState(!cur || c0.getDate() === 1)
   const imported = !!cur && !!autoFrom(cur.note)
   const [sheet, setSheet] = useState(false), [pick, setPick] = useState('')
   const [boardId, setBoardId] = useState(cur?.boardId ?? presetBoard), [fuseId, setFuseId] = useState(cur?.fuseId ?? presetFuse)
