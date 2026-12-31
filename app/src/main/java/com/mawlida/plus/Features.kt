@@ -175,9 +175,24 @@ class Book(
         val led = storedCredit[s.id] ?: 0L
         // credit ledger: taken off the debt only when the option is on; money paid out of a derived balance always counts
         var rest = (paidTotalBySub[s.id] ?: 0L) + (if (creditNet) led else if (autoFrom(s.note) != null) 0L else minOf(0L, led))
-        return list.sortedBy { it.date }.map { c ->
-            val p = minOf(rest, c.amount); rest -= p
-            DebtRow(c.date, c.amount, p, c.amount - p, c.manualId, c.note)
+        val sorted = list.sortedBy { it.date }
+        // Step 1: a payment (or write-off) made for a month settles that month's charges first, preferring the charge whose remaining amount equals it,
+        // so paying one of several same-month dues clears that one and not an older one. Step 2: what is left settles the oldest charges, as before.
+        val room = LongArray(sorted.size) { sorted[it].amount }
+        (paysBySub[s.id] ?: emptyList()).filter { it.amount > 0 }.groupBy { it.month.take(7) }.forEach { (m, ps) ->
+            val idx = sorted.indices.filter { sorted[it].date.take(7) == m }
+            if (idx.isEmpty()) return@forEach
+            ps.sortedBy { it.createdAt }.forEach { p ->
+                var r = p.amount
+                val exact = idx.firstOrNull { room[it] == r }
+                if (exact != null) { room[exact] = 0; rest -= r; return@forEach }
+                for (i in idx) { if (r <= 0) break; val t = minOf(r, room[i]); room[i] -= t; r -= t; rest -= t }
+            }
+        }
+        return sorted.mapIndexed { i, c ->
+            val p = minOf(rest, room[i]); rest -= p
+            val left = room[i] - p
+            DebtRow(c.date, c.amount, c.amount - left, left, c.manualId, c.note)
         }
     }
     /** Pricings the owner deleted that would have applied to this subscriber (shown struck through; what he already paid simply becomes balance). */
@@ -529,6 +544,17 @@ fun SubscribersTab(b: Book, dao: AppDao, scope: kotlinx.coroutines.CoroutineScop
                 SubSort.BOARD -> compareBy<SubscriberE> { boardName[it.boardId] ?: "" }.thenBy { it.serial }
             }
             l.sortedWith(if (vDesc) c.reversed() else c)
+        }
+        .let { l ->
+            // while searching, the closest match comes first (exact name/number, then a name that contains it, then a phone number); the chosen order is kept inside each group
+            val qt = q.trim()
+            if (qt.isEmpty()) l else l.sortedBy { s ->
+                when {
+                    s.name.equals(qt, true) || s.serial.toString() == qt || s.name.split(' ').any { it.equals(qt, true) } -> 0
+                    s.name.contains(qt, true) -> 1
+                    else -> 2
+                }
+            }
         } }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
