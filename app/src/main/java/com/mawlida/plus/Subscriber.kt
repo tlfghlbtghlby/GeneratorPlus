@@ -381,7 +381,7 @@ fun SubscriberFormPage(cur: SubscriberE?, b: Book, dao: AppDao, scope: Coroutine
     var note by remember { mutableStateOf(plainNote(cur?.note ?: "")) }
     var off by remember { mutableStateOf(cur?.let { isOff(it.note) } ?: false) }
     // billing starts in the month of the join date (stored as the 1st of that month) or in the next month (the default)
-    var fromThis by remember { mutableStateOf(cur != null && c0.get(Calendar.DAY_OF_MONTH) == 1) }
+    var fromThis by remember { mutableStateOf(cur == null || c0.get(Calendar.DAY_OF_MONTH) == 1) }
     var house by remember { mutableStateOf(cur?.houseNumber ?: "") }
     var dd by remember { mutableStateOf(c0.get(Calendar.DAY_OF_MONTH)) }
     var mm by remember { mutableStateOf(c0.get(Calendar.MONTH) + 1) }
