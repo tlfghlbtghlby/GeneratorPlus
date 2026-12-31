@@ -267,7 +267,7 @@ class Api(ctx: Context) {
     }
 
     // ----- private clouds (admin only; the server never returns the saved access token) -----
-    class CloudInfo(val mode: String, val pending: Int, val dataMoved: Boolean, val copying: Boolean)
+    class CloudInfo(val mode: String, val pending: Int, val dataMoved: Boolean, val copying: Boolean, val purged: Boolean = false)
     private suspend fun cloudCall(o: JSONObject): JSONObject {
         val t = call("POST", "$SUPABASE_URL/functions/v1/cloud-admin", o.toString())
         return JSONObject(t)
@@ -278,7 +278,7 @@ class Api(ctx: Context) {
         val a = r.optJSONArray("clouds") ?: return null
         if (a.length() == 0) return null
         val c = a.getJSONObject(0)
-        return CloudInfo(c.optString("mode"), c.optInt("pending"), !c.isNull("data_moved_at"), !c.isNull("copy_started_at") && c.isNull("data_moved_at"))
+        return CloudInfo(c.optString("mode"), c.optInt("pending"), !c.isNull("data_moved_at"), !c.isNull("copy_started_at") && c.isNull("data_moved_at"), !c.isNull("central_purged_at"))
     }
     suspend fun cloudSave(ownerId: String, url: String, accessToken: String) {
         cloudCall(JSONObject().put("action", "save").put("owner_id", ownerId).put("url", url).put("access_token", accessToken))
@@ -299,5 +299,7 @@ class Api(ctx: Context) {
     }
     /** Moves the account for good: locks the central copy, copies the last changes, checks every table. */
     suspend fun cloudActivate(ownerId: String) { cloudCall(JSONObject().put("action", "activate").put("owner_id", ownerId)) }
+    /** Deletes the owner's data from the central cloud for good. The server first proves that the private cloud holds every row. */
+    suspend fun cloudPurgeCentral(ownerId: String) { cloudCall(JSONObject().put("action", "purge_central").put("owner_id", ownerId).put("confirm", "purge")) }
     suspend fun cloudForget(ownerId: String) { cloudCall(JSONObject().put("action", "forget").put("owner_id", ownerId)) }
 }

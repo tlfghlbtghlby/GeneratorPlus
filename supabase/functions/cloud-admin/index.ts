@@ -185,6 +185,36 @@ async function counts(row: CloudRow, sk: string) {
   }
   return out;
 }
+
+// every central row of the owner must exist in the private cloud and be at least as new there; otherwise nothing is deleted
+async function missingInCloud(row: CloudRow, sk: string, budgetMs: number): Promise<string | null> {
+  const t0 = Date.now();
+  for (const t of DATA_TABLES) {
+    const key = t === "purge_log" ? "row_id" : "id";
+    const hasTime = t !== "purge_log";
+    let after: string | null = null;
+    while (true) {
+      if (Date.now() - t0 > budgetMs) throw new Error("slow");
+      let q = db.from(t).select(hasTime ? `${key},updated_at` : key).eq("owner_id", row.owner_id).order(key, { ascending: true }).limit(200);
+      if (after) q = q.gt(key, after);
+      const { data, error } = await q;
+      if (error) throw new Error("read_failed");
+      if (!data?.length) break;
+      const rows = data as unknown as Record<string, string>[];
+      const ids = rows.map((x) => x[key]);
+      const r = await privFetch(row, sk, `/rest/v1/${t}?select=${key}${hasTime ? ",updated_at" : ""}&owner_id=eq.${row.owner_id}&${key}=in.(${ids.join(",")})`);
+      if (!r.ok) throw new Error("read_failed");
+      const got = new Map(((await r.json()) as Record<string, string>[]).map((x) => [x[key], x.updated_at]));
+      for (const x of rows) {
+        if (!got.has(x[key])) return t;
+        if (hasTime && new Date(got.get(x[key]) as string).getTime() < new Date(x.updated_at).getTime()) return t;
+      }
+      after = ids[ids.length - 1];
+      if (rows.length < 200) break;
+    }
+  }
+  return null;
+}
 const countsOk = (c: Record<string, { central: number; cloud: number }>) => Object.values(c).every((x) => x.cloud >= x.central);
 async function wipeCloud(token: string, ref: string, owner: string) {
   if (!UUID.test(owner)) throw new Error("bad_owner");
@@ -348,7 +378,7 @@ Deno.serve(async (req) => {
     if (action === "status") {
       const { data: migs } = await db.from("cloud_migrations").select("version").order("version", { ascending: false }).limit(1);
       const latest = migs?.[0]?.version ?? 0;
-      let q = db.from("owner_clouds").select("owner_id,project_ref,mode,schema_version,data_moved_at,copy_started_at");
+      let q = db.from("owner_clouds").select("owner_id,project_ref,mode,schema_version,data_moved_at,copy_started_at,central_purged_at");
       if (p.owner_id) { const o = await ownerOf(); if (!o) return json({ error: "bad_owner" }, 400); q = q.eq("owner_id", o); }
       const { data, error } = await q.limit(500);
       if (error) return json({ error: "temporary_try_again" }, 503);
@@ -416,6 +446,23 @@ Deno.serve(async (req) => {
       }
       await audit("cloud activated", owner);
       return json({ ok: true });
+    }
+
+
+    if (action === "purge_central") {
+      // deletes the owner's data rows from the CENTRAL cloud for good, only after the private cloud is proven to hold all of them
+      const owner = await ownerOf();
+      if (!owner) return json({ error: "bad_owner" }, 400);
+      if (p.confirm !== "purge") return json({ error: "confirm_needed" }, 400);
+      const row = await loadCloud(owner);
+      if (!row || row.mode !== "private") return json({ error: "not_moved" }, 409);
+      const sk = await serviceKey(row);
+      const bad = await missingInCloud(row, sk, 100000);
+      if (bad) return json({ error: "not_identical_" + bad }, 409); // nothing deleted
+      const { data, error } = await db.rpc("gp_purge_central", { p_owner: owner });
+      if (error) return json({ error: "purge_failed" }, 500);
+      await audit("cloud central data purged", owner);
+      return json({ ok: true, deleted: data });
     }
 
     if (action === "rollback") {

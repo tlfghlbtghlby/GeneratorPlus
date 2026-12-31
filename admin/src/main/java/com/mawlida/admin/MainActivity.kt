@@ -921,6 +921,8 @@ fun CloudSection(api: Api, o: Owner, scope: CoroutineScope) {
     var url by remember { mutableStateOf("") }
     var tok by remember { mutableStateOf("") }
     var askMove by remember { mutableStateOf(false) }
+    var askPurge by remember { mutableStateOf(false) }
+    var purgeWord by remember { mutableStateOf("") }
 
     fun load() { scope.launch { try { info = api.cloudStatus(o.id) } catch (e: ApiException) { err = e.message ?: "" }; loaded = true } }
     LaunchedEffect(o.id) { load() }
@@ -939,6 +941,20 @@ fun CloudSection(api: Api, o: Owner, scope: CoroutineScope) {
         text = { Text("سيُمنع تطبيق هذا المالك القديم من الكتابة على السحابة المركزية، وتنتقل بياناته إلى سحابته. إذا لم تتطابق الأعداد يتراجع النقل تلقائياً ولا يُفقد شيء.") },
         confirmButton = { TextButton({ askMove = false; act("تم النقل. الحساب الآن على سحابته الخاصة.") { api.cloudActivate(o.id) } }) { Text("اعتماد") } },
         dismissButton = { TextButton({ askMove = false }) { Text("إلغاء") } })
+
+    if (askPurge) AlertDialog(
+        onDismissRequest = { askPurge = false; purgeWord = "" },
+        title = { Text("حذف البيانات من السحابة المركزية") },
+        text = { Column {
+            Text("سيُحذف نهائياً كل ما لهذا المالك على السحابة المركزية: المشتركون والدفعات واللوحات والمحفظة وغيرها. لا يمكن التراجع.\n\n" +
+                "قبل الحذف يتأكد الخادم أن كل صف موجود في سحابته الخاصة، وإن نقص أي شيء لا يُحذف شيء.\n\n" +
+                "يبقى كما هو: تسجيل الدخول والاشتراك وحسابات المحاسبين. وقد تتوقف روابط كشف الحساب العامة للمشتركين.", fontSize = 14.sp)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(purgeWord, { purgeWord = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("اكتب كلمة: احذف") })
+        } },
+        confirmButton = { TextButton({ askPurge = false; purgeWord = ""; act("تم حذف بياناته من السحابة المركزية.") { api.cloudPurgeCentral(o.id) } },
+            enabled = purgeWord == "احذف") { Text("حذف نهائي", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ askPurge = false; purgeWord = "" }) { Text("إلغاء") } })
 
     Text("السحابة الخاصة", fontSize = 20.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(8.dp))
@@ -960,6 +976,11 @@ fun CloudSection(api: Api, o: Owner, scope: CoroutineScope) {
         Button({ act(if (c.pending > 0) "تم رفع التعديلات" else "لا توجد تعديلات جديدة") { api.cloudApply(o.id) } },
             enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
             Text(if (c.pending > 0) "رفع التعديلات (${c.pending})" else "رفع التعديلات")
+        }
+        Spacer(Modifier.height(8.dp))
+        if (c.purged) Text("بيانات هذا الحساب محذوفة من السحابة المركزية.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else OutlinedButton({ askPurge = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
+            Text("حذف بياناته من السحابة المركزية", color = MaterialTheme.colorScheme.error)
         }
     } else {
         Text(when {
