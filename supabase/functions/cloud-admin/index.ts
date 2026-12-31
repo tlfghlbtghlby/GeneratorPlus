@@ -122,7 +122,12 @@ async function upsertPriv(row: CloudRow, sk: string, table: string, rows: unknow
   const r = await privFetch(row, sk, `/rest/v1/${table}?on_conflict=${onConflict}`, {
     method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows),
   });
-  if (!r.ok) throw new Error("copy_failed");
+  if (!r.ok) {
+    // only the HTTP status and the short error code of the database API are kept (never its message text)
+    let code = "";
+    try { const j = await r.json(); const c = String(j?.code ?? ""); if (/^[A-Za-z0-9]{3,10}$/.test(c)) code = c; } catch { /* ignore */ }
+    throw new Error(`copy_failed:${r.status}:${code}:${table}`);
+  }
 }
 // copies the account mirror (profile, license, accountants and their permissions) into the owner's private cloud
 async function syncOwner(row: CloudRow, sk: string) {
@@ -435,6 +440,7 @@ Deno.serve(async (req) => {
     // only a fixed short step code is returned (never tokens, SQL or provider text)
     const code = String((e as Error)?.message ?? "");
     const known = ["keys", "tech_user", "copy_failed", "read_failed", "sql_failed", "harden_failed", "missing_key", "bad_cipher", "slow"];
-    return json({ error: known.includes(code) ? "failed_" + code : "failed" }, 500);
+    const ok = /^copy_failed:\d{3}:[A-Za-z0-9]{0,10}:[a-z_]{1,20}$/.test(code);
+    return json({ error: known.includes(code) || ok ? "failed_" + code : "failed" }, 500);
   }
 });
