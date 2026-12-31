@@ -116,27 +116,9 @@ export class Book {
     const led = this.storedCredit.get(s.id) ?? 0
     // credit ledger: taken off the debt only when the option is on; money paid out of a derived balance always counts
     let rest = (this.paidTotal.get(s.id) ?? 0) + (this.creditNet ? led : from ? 0 : Math.min(0, led))
-    const sorted = list.map((c, i) => ({ c, i })).sort((a, b) => (a.c.date < b.c.date ? -1 : a.c.date > b.c.date ? 1 : a.i - b.i)).map(x => x.c)
-    // Step 1: a payment (or write-off) made for a month settles that month's charges first, preferring the charge whose remaining amount equals it,
-    // so paying one of several same-month dues clears that one and not an older one. Step 2: what is left settles the oldest charges, as before.
-    const room = sorted.map(c => c.amount)
-    const byMonth = new Map<string, PaymentE[]>()
-    for (const p of this.paysBySub.get(s.id) ?? []) if (p.amount > 0) { const k = p.month.slice(0, 7); const l = byMonth.get(k); if (l) l.push(p); else byMonth.set(k, [p]) }
-    byMonth.forEach((ps, m) => {
-      const idx: number[] = []
-      sorted.forEach((c, i) => { if (c.date.slice(0, 7) === m) idx.push(i) })
-      if (!idx.length) return
-      for (const p of [...ps].sort((a, b) => a.createdAt - b.createdAt)) {
-        let r = p.amount
-        const exact = idx.find(i => room[i] === r)
-        if (exact !== undefined) { room[exact] = 0; rest -= r; continue }
-        for (const i of idx) { if (r <= 0) break; const t = Math.min(r, room[i]); room[i] -= t; r -= t; rest -= t }
-      }
-    })
-    return sorted.map((c, i) => {
-      const p = Math.min(rest, room[i]); rest -= p
-      const left = room[i] - p
-      return { month: c.date, due: c.amount, paid: c.amount - left, left, manualId: c.manualId, note: c.note }
+    return list.map((c, i) => ({ c, i })).sort((a, b) => (a.c.date < b.c.date ? -1 : a.c.date > b.c.date ? 1 : a.i - b.i)).map(({ c }) => {
+      const p = Math.min(rest, c.amount); rest -= p
+      return { month: c.date, due: c.amount, paid: p, left: c.amount - p, manualId: c.manualId, note: c.note }
     })
   }
   removedFor(s: SubscriberE): DebtRow[] {
