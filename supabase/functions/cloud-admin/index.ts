@@ -432,7 +432,9 @@ Deno.serve(async (req) => {
 
     return json({ error: "unknown_action" }, 400);
   } catch (e) {
-    // generic message only: errors from this code path must never carry tokens or SQL
-    return json({ error: "failed" }, 500);
+    // only a fixed short step code is returned (never tokens, SQL or provider text)
+    const code = String((e as Error)?.message ?? "");
+    const known = ["keys", "tech_user", "copy_failed", "read_failed", "sql_failed", "harden_failed", "missing_key", "bad_cipher", "slow"];
+    return json({ error: known.includes(code) ? "failed_" + code : "failed" }, 500);
   }
 });
