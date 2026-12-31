@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Me, api } from '../lib/api'
-import { put, softDelete, wipeAll } from '../lib/db'
+import { put, softDelete, wipeAll, wipeLocalAccount } from '../lib/db'
+import { removeGen } from '../lib/saved'
 import { ActLog, DEFAULT_PAY_TEMPLATE, DEFAULT_TEMPLATE, lp } from '../lib/prefs'
 import { FONT_FAMILIES, applyAppearance } from '../lib/theme'
 import { receiptText, renderReceipt, STATEMENT_URL, printText } from '../lib/receipt'
@@ -212,7 +213,7 @@ function LicensePage({ onBack }: { onBack: () => void }) {
   return (
     <div className="page"><PageTop title="تفاصيل اشتراك النظام" onBack={onBack} />
       <div className="scroll col gap12">
-        <Card v style={{ borderRadius: 20 }}><div className="col gap4"><b style={{ fontSize: '1.125rem' }}>{license.plan === 'trial' ? 'فترة التجربة المجانية' : 'اشتراكك فعّال'}</b><b className="pri">المتبقي {daysLeft(license)} يوماً</b></div></Card>
+        <Card v style={{ borderRadius: 20 }}><div className="col gap4"><b style={{ fontSize: '1.125rem' }}>{license.plan === 'trial' ? 'فترة التجربة المجانية' : 'اشتراكك فعّال'}</b><b className="pri">المتبقي {daysLeft(license, api.now())} يوماً</b></div></Card>
         <Card v style={{ borderRadius: 20 }}>{rows.map(([k, v]) => <div key={k} className="row" style={{ padding: '6px 0' }}><span className="sub" style={{ width: '40%' }}>{k}</span><b style={{ width: '60%' }}>{v || '—'}</b></div>)}</Card>
         <b>للتجديد تواصل معنا:</b><ContactButtons s={settings} />
         <Btn kind="out round" full onClick={onRefresh}>تحديث</Btn>
@@ -291,7 +292,7 @@ export function SettingsTab({ onToggleTheme }: { onToggleTheme: () => void }) {
       </SGroup>
       <SGroup title="أخرى">
         <SRow icon="🌙" title="المظهر" value={mode === 'system' ? 'ثيم الجهاز' : mode === 'light' ? 'فاتح' : 'داكن'} onClick={() => setDlg('theme')} />
-        <SRow icon="🔑" title="تفاصيل اشتراك النظام" value={`${daysLeft(license)} يوماً`} onClick={() => setPage('license')} />
+        <SRow icon="🔑" title="تفاصيل اشتراك النظام" value={`${daysLeft(license, api.now())} يوماً`} onClick={() => setPage('license')} />
         <SRow icon="📞" title="الدعم الفني" onClick={() => setDlg('support')} />
         <SRow icon="🔐" title="تغيير كلمة المرور" onClick={() => setDlg('pass')} />
         <SRow icon="ℹ️" title="حول التطبيق" last onClick={() => setDlg('about')} />
@@ -339,12 +340,12 @@ function DangerDialog({ wipe, onClose, onDone }: { wipe: boolean; onClose: () =>
 }
 
 function DeleteAccountDialog({ onClose, onLogout }: { onClose: () => void; onLogout: () => void }) {
-  const { profile } = useApp()
+  const { profile, sync } = useApp()
   const need = (lp.gen() || profile?.generatorName || '').trim() || 'حذف'
   const [typed, setTyped] = useState(''), [err, setErr] = useState('')
   return (
     <Dialog title="حذف الحساب نهائياً" onClose={onClose} actions={<>
-      <Btn kind="text danger" disabled={typed.trim() !== need} onClick={async () => { try { await api.deleteMyAccount(); onClose(); onLogout() } catch { setErr('تعذّر حذف الحساب، حاول مرة أخرى') } }}>حذف</Btn>
+      <Btn kind="text danger" disabled={typed.trim() !== need} onClick={async () => { try { const uid = api.userId ?? ''; await api.deleteMyAccount(); try { sync.stop() } catch { /* ignore */ } await wipeLocalAccount(uid); removeGen(uid); lp.forgetUser(); onClose(); onLogout() } catch { setErr('تعذّر حذف الحساب، حاول مرة أخرى') } }}>حذف</Btn>
       <Btn kind="text" onClick={onClose}>إلغاء</Btn></>}>
       <div>سيتم حذف حسابك وجميع بياناتك (المشتركين والديون والدفعات والمصروفات) ولا يمكن التراجع عن ذلك.</div>
       <b>{need === 'حذف' ? 'للتأكيد اكتب كلمة: حذف' : 'للتأكيد اكتب اسم المولدة كما هو: ' + need}</b>

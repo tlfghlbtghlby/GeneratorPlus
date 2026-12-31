@@ -136,7 +136,7 @@ export function DuesTab() {
         {uch.items.map(s => (
           <Card key={s.id} className={Me.can('pay') ? 'click' : ''} style={{ borderRadius: 16, padding: 14 }} onClick={() => { if (Me.can('pay')) setPaying(s) }}>
             <div className="row gap8"><div className="w1"><b>{s.serial}. {s.name}</b><div className="small sec">المتبقي {money(b.left(s))}</div></div>
-              {s.phone.trim() && lp.waOn() && Me.can('wa') && <Btn kind="text" onClick={() => openLink(waLink(s.phone, reminderText(s.name, money(b.left(s)), monthLabel(month))))}>تذكير</Btn>}
+              {s.phone.trim() && lp.waOn() && Me.can('wa') && Me.can('phones') && <Btn kind="text" onClick={() => openLink(waLink(s.phone, reminderText(s.name, money(b.left(s)), monthLabel(month))))}>تذكير</Btn>}
               {Me.can('pay') && <Btn size="sm" onClick={() => setPaying(s)}>دفعة</Btn>}</div>
           </Card>))}
         {uch.more}
@@ -207,7 +207,7 @@ function ReportsDialog({ b, onClose }: { b: Book; onClose: () => void }) {
       {ar.length === 0 && <div>لا ديون متراكمة</div>}
       {ar.slice(0, 25).map(a => (
         <div key={a.sub.id} className="row"><div className="w1"><b>{a.sub.name}</b><div className="sub small">{money(a.total)} • {a.months} شهر</div></div>
-          {a.sub.phone.trim() && <Btn kind="text" onClick={() => openLink(waLink(a.sub.phone, `السلام عليكم ${a.sub.name}، المتراكم عليك ${money(a.total)} عن ${a.months} شهر. نرجو التسديد، شكراً لك.`))}>تذكير</Btn>}</div>))}
+          {a.sub.phone.trim() && Me.can('phones') && <Btn kind="text" onClick={() => openLink(waLink(a.sub.phone, `السلام عليكم ${a.sub.name}، المتراكم عليك ${money(a.total)} عن ${a.months} شهر. نرجو التسديد، شكراً لك.`))}>تذكير</Btn>}</div>))}
     </Dialog>
   )
 }

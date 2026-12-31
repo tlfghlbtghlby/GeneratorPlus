@@ -31,6 +31,14 @@ export function openDb(userId: string, limited: boolean) {
   return cur
 }
 
+/** After the account is deleted, its local copy (the owner's and the accountant view) is erased from this browser. */
+export async function wipeLocalAccount(uid: string) {
+  if (!uid) return
+  try { cur?.close(); cur = null } catch { /* ignore */ }
+  for (const n of ['gp_' + uid, 'gp_' + uid + '_acc']) { try { await Dexie.delete(n) } catch { /* ignore */ } }
+  try { localStorage.removeItem('gp_acc_' + uid) } catch { /* ignore */ }
+}
+
 const live = (r: { deletedAt: number | null }) => r.deletedAt == null
 const byDel = (a: { deletedAt: number | null }, b: { deletedAt: number | null }) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0)
 

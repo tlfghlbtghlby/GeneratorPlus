@@ -31,6 +31,15 @@ export const lp = {
     const id = Array.from({ length: 12 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
     s('device_id', id); return id
   },
+  /** Values that belong to one account (its log, generator and accountant names, receipt texts) never show up for another account on the same browser. */
+  bindUser(uid: string) {
+    if (!uid) return
+    const prev = g('bound_uid') ?? ''
+    if (prev && prev !== uid) ['act_log', 'gen_name', 'acc_name', 'receipt_title', 'receipt_footer', 'wa_template', 'wa_pay_template'].forEach(k => localStorage.removeItem('gp_' + k))
+    s('bound_uid', uid)
+  },
+  /** What is erased from this browser when the account is deleted (the cloud copy is handled by the service). */
+  forgetUser() { ['act_log', 'gen_name', 'acc_name', 'receipt_title', 'receipt_footer', 'wa_template', 'wa_pay_template', 'bound_uid'].forEach(k => localStorage.removeItem('gp_' + k)) },
   theme: () => g('theme') ?? 'system', setTheme: (v: string) => s('theme', v),
   font: () => g('font') ?? 'default', setFont: (v: string) => s('font', v),
   fontScale: () => +(g('font_scale') ?? 1), setFontScale: (v: number) => s('font_scale', String(v)),

@@ -2,13 +2,13 @@ import { useState } from 'react'
 import { put, softDelete, touch } from '../lib/db'
 import { ActLog } from '../lib/prefs'
 import { AmpPriceE, SubTypeE } from '../lib/types'
-import { currentMonth, money, uuid } from '../lib/util'
+import { currentMonth, dayLabel, money, uuid } from '../lib/util'
 import { ActionCard, Btn, Check, Field, PageTop, Select, Sheet, guard, toast, useChunk } from './kit'
 import { SubscriberForm } from './subscribers'
 import { useApp } from './ctx'
 
 const rb = (now: number) => ({ updatedAt: now, deletedAt: null, dirty: true, pushed: false, attempts: 0 })
-const dLabel = (m: string) => (m.length >= 10 ? +m.slice(8, 10) + '/' : '') + +m.slice(5, 7) + '/' + m.slice(0, 4)
+const dLabel = (m: string) => dayLabel(m)
 
 /** Subscriptions (mode "types") and amp pricing (mode "prices"). Every subscription automatically appears in the pricing list. */
 export function PlansPage({ mode, onBack }: { mode: 'types' | 'prices'; onBack: () => void }) {

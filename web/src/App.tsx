@@ -40,14 +40,14 @@ export default function App() {
     if (settings.maintenance) { setScr({ k: 'maint' }); return }
     let license: License | null = null
     try { license = await api.myLicense(); if (license) api.cacheLicense(license) }
-    catch (e) { if (isOffline(e)) license = api.cachedLicense(); else license = api.cachedLicense() }
+    catch { license = api.cachedLicenseChecked() }
     if (!license) {
       let online = true
       try { await api.myLicense() } catch (e) { online = !isOffline(e) }
       if (online) { api.logout(); setScr({ k: 'auth', msg: 'هذا الحساب غير مخصص لهذا التطبيق' }); return }
       setScr({ k: 'auth', msg: '' }); return
     }
-    Frozen.on = !licValid(license)   // انتهى الاشتراك: يبقى الحساب للتصفح فقط
+    Frozen.on = !licValid(license, api.now())   // انتهى الاشتراك: يبقى الحساب للتصفح فقط
     let profile: Profile | null = null
     try { profile = await api.myProfile(); api.cacheProfile(profile) } catch { profile = api.cachedProfile() }
     api.loadSavedPerms()
@@ -75,8 +75,10 @@ export default function App() {
   return <div className="app"><div className="body">{body}</div><ToastHost /><ConfirmHost /></div>
 }
 
-function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, onTheme }: { profile: Profile | null; license: License; settings: RemoteSettings; onRefresh: () => void; onLogout: () => void; onRoleChange: (o: string | null) => void; onTheme: () => void }) {
+function Home({ profile, license: license0, settings, onRefresh, onLogout, onRoleChange, onTheme }: { profile: Profile | null; license: License; settings: RemoteSettings; onRefresh: () => void; onLogout: () => void; onRoleChange: (o: string | null) => void; onTheme: () => void }) {
   const limited = api.dataOwner != null
+  const [license, setLicense] = useState(license0)
+  useEffect(() => { if (api.userId) lp.bindUser(api.userId) }, [])
   const d = useMemo(() => openDb(api.userId!, limited), [limited])
   const data = useData(d)
   const sync = useMemo(() => new SyncEngine(limited), [limited])
@@ -117,7 +119,20 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
   useEffect(() => { if ((data?.dirty ?? 0) > 0 && lp.autoSync()) { const t = setTimeout(() => sync.run(), 800); return () => clearTimeout(t) } }, [data?.dirty]) // eslint-disable-line
   useEffect(() => {
     let first = true, stop = false
-    const ping = async () => { try { if (await api.pingDevice(first)) { onLogout(); return } } catch { /* ignore */ } first = false }
+    let tick = 0
+    const ping = async () => {
+      try { if (await api.pingDevice(first)) { onLogout(); return } } catch { /* ignore */ } first = false
+      const tk = ++tick
+      // An accountant's permissions are re-read as well: a narrowed grant, a stop or a removal by the owner takes effect on a running app.
+      if (limited && tk % 5 === 0) {
+        try { const i = await api.myAccountantInfo(); if (!i || i.active === false) { onLogout(); return } } catch { /* offline */ }
+      }
+      // The subscription is re-read every few minutes: an expiry, a stop by the service owner or a renewal takes effect without restarting the app.
+      if (tk % 5 === 0) {
+        try { const l = await api.myLicense(); if (l) { api.cacheLicense(l); Frozen.on = !licValid(l, api.now()); setLicense(l); rerender(x => x + 1) } }
+        catch { const c = api.cachedLicenseChecked(); if (c && !licValid(c, api.now())) { Frozen.on = true; rerender(x => x + 1) } }
+      } else api.noteTime()
+    }
     ping(); const t = setInterval(() => { if (!stop) ping() }, 60_000)
     return () => { stop = true; clearInterval(t) }
   }, []) // eslint-disable-line
@@ -125,7 +140,11 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
   const [prefsVer, setPrefsVer] = useState(0)
   useEffect(() => { const f = () => setPrefsVer(v => v + 1); window.addEventListener('gp-prefs', f); return () => window.removeEventListener('gp-prefs', f) }, [])
   const visibleSubs = useMemo(() => (data && Me.accountant && Me.boardIds.size ? data.subs.filter(s => Me.boardIds.has(s.boardId)) : data?.subs ?? []), [data, Me.boardIds.size]) // eslint-disable-line
-  const book = useMemo(() => data ? new Book(data.types, visibleSubs, data.pays, month, data.res, data.wallet, data.prices, data.manual, data.boards, data.fuses, data.removedAmps, lp.creditNet()) : null, [data, visibleSubs, month, prefsVer])
+  // A board-restricted accountant sees the payments and debts of the allowed subscribers only (the server enforces the same rule).
+  const scope = useMemo(() => (Me.accountant && Me.boardIds.size ? new Set(visibleSubs.map(x => x.id)) : null), [visibleSubs, Me.boardIds.size]) // eslint-disable-line
+  const scopedPays = useMemo(() => (data ? (scope ? data.pays.filter(x => scope.has(x.subscriberId)) : data.pays) : []), [data, scope])
+  const scopedManual = useMemo(() => (data ? (scope ? data.manual.filter(x => scope.has(x.subscriberId)) : data.manual) : []), [data, scope])
+  const book = useMemo(() => data ? new Book(data.types, visibleSubs, scopedPays, month, data.res, data.wallet, data.prices, scopedManual, data.boards, data.fuses, data.removedAmps, lp.creditNet()) : null, [data, visibleSubs, month, prefsVer, scopedPays, scopedManual])
   useEffect(() => {
     const uid = api.userId; if (!uid || !ready) return
     ;(async () => {
@@ -172,7 +191,8 @@ function Home({ profile, license, settings, onRefresh, onLogout, onRoleChange, o
 
 /** شريط التنبيه: قبل 10 أيام من الانتهاء، ثم بعد الانتهاء (تصفح فقط) مع زر واتساب للتجديد. */
 function LicenseBanner({ license, settings }: { license: License; settings: RemoteSettings }) {
-  const left = license.expiresAt <= Date.now() ? 0 : Math.ceil((license.expiresAt - Date.now()) / 86400000)
+  const now = api.now()
+  const left = license.expiresAt <= now ? 0 : Math.ceil((license.expiresAt - now) / 86400000)
   if (!Frozen.on && left > 10) return null
   const wa = whatsappUrl(settings)
   return <div className="row gap8" style={{ alignItems: 'center', padding: '6px 12px', background: Frozen.on ? 'var(--errc, #fdecea)' : 'var(--warnc, #fff4d6)', color: Frozen.on ? '#8a1c10' : '#6b4e00', fontSize: 13, fontWeight: 700, flex: 'none' }}>

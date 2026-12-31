@@ -201,7 +201,7 @@ export function SubscriberPage({ id, readOnly, onBack }: { id: string; readOnly:
           <InfoRow icon="📋" k="حالة الاشتراك" v={isOff(s) ? 'غير مفعل' : 'مفعل'} color={isOff(s) ? '#5F6368' : '#4CAF50'} />
           <InfoRow icon="📅" k="تاريخ الاشتراك" v={date} />
           {plainNote(s.note).trim() && <InfoRow icon="📝" k="ملاحظة" v={plainNote(s.note)} />}
-          {s.phone.trim() && lp.waOn() && Me.can('wa') && <div style={{ marginTop: 10 }}>
+          {s.phone.trim() && lp.waOn() && Me.can('wa') && Me.can('phones') && <div style={{ marginTop: 10 }}>
             <Btn full kind="round" style={{ background: '#25D366', color: '#fff', fontSize: '1rem' }} onClick={() => openLink(waLink(s.phone, reminderText(s.name, money(b.debtTotal(s)), monthLabel(b.month))))}>ارسال رسالة على الوتساب</Btn></div>}
         </Card>
         <Card v style={{ borderRadius: 22 }}>
@@ -353,6 +353,12 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
   const [sheet, setSheet] = useState(false), [pick, setPick] = useState('')
   const [boardId, setBoardId] = useState(cur?.boardId ?? presetBoard), [fuseId, setFuseId] = useState(cur?.fuseId ?? presetFuse)
   const [err, setErr] = useState('')
+  // What a limited accountant may change: the money fields (amperes, gift, fixed amount, free, off, subscription) need the prices permission,
+  // the phone number needs the phones permission, and only the boards he was given are offered.
+  const moneyOk = !cur || !Me.accountant || Me.can('prices')
+  const phoneOk = !cur || Me.can('phones')
+  const boardScoped = Me.accountant && Me.boardIds.size > 0
+  const allowedBoards = boardScoped ? b.boards.filter(x => Me.boardIds.has(x.id)) : b.boards
   useEffect(() => { if (!cur && !serial) nextSerial().then(n => setSerial(String(n))) }, []) // eslint-disable-line
   const y0 = new Date().getFullYear()
   const selBtn = (icon: string, label: string, val: string, onClick: () => void) => (
@@ -363,7 +369,8 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
   const save = async () => {
     const a = +amps || 0, g = +gift || 0, fx = +fixed || 0
     if (!name.trim()) return setErr('اكتب اسم المشترك')
-    if (phone && phone.length !== phoneLen(phone)) return setErr(PHONE_RULE)
+    if (phoneOk && phone && phone.length !== phoneLen(phone)) return setErr(PHONE_RULE)
+    if (boardScoped && !Me.boardIds.has(boardId)) return setErr('اختر البورد')
     if (a <= 0 && g <= 0 && fx <= 0) return setErr('اكتب عدد الامبيرات')
     if (!typeId) return setErr('اختر الاشتراك (أضف اشتراكاً من الإعدادات أولاً)')
     const last = new Date(yy, mm, 0).getDate()
@@ -371,8 +378,8 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
     const created = new Date(yy, mm - 1, day, 12, 0, 0).getTime()
     const sr = +serial || 0, now = Date.now()
     ActLog.add((cur ? 'تعديل مشترك: ' : 'إضافة مشترك: ') + name.trim())
-    if (!cur) await put('subscribers', { id: uuid(), serial: sr || await nextSerial(), name: name.trim(), phone: phone.trim(), amps: a, typeId, note: withOff(note, off), createdAt: created, token: '', boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), ...base(now) } as SubscriberE)
-    else await put('subscribers', touch({ ...cur, name: name.trim(), phone: phone.trim(), amps: a, typeId, note: withOff(note, off, cur.note), serial: sr || cur.serial, boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), createdAt: created }, now))
+    if (!cur) await put('subscribers', { id: uuid(), serial: sr || await nextSerial(), name: name.trim(), phone: phoneOk ? phone.trim() : '', amps: a, typeId, note: withOff(note, off), createdAt: created, token: '', boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), ...base(now) } as SubscriberE)
+    else await put('subscribers', touch({ ...cur, name: name.trim(), phone: phoneOk ? phone.trim() : cur.phone, amps: a, typeId, note: withOff(note, off, cur.note), serial: sr || cur.serial, boardId, fuseId, fixedAmount: fx, giftAmps: g, isFree: free, houseNumber: house.trim(), createdAt: created }, now))
     onClose()
   }
   return (
@@ -385,19 +392,21 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
             <div className="sub">{(b.types.find(t => t.id === typeId)?.name ?? 'اختر الاشتراك') + ` • ${amps || '0'} أمبير`}</div></div>
         </div>
         <FormField icon="👤" label="اسم المشترك" value={name} onChange={setName} max={60} />
-        <FormField icon="⚡" label="عدد الامبيرات" value={amps} onChange={setAmps} number max={4} />
-        <FormField icon="🎁" label="أمبير هدية (غير محسوب بالمال)" value={gift} onChange={setGift} number max={4} />
-        <FormField icon="💵" label="مبلغ شهري ثابت (بدون تسعيرة)" value={fixed} onChange={setFixed} number max={9} />
-        <Check label="اشتراك مجاني (لا تُحسب عليه استحقاقات)" checked={free} onChange={setFree} bold />
-        <Check label="غير مفعل (يبقى في القائمة ولا يُحسب عليه ولا يدخل في الإحصائيات)" checked={off} onChange={setOff} bold />
+        {moneyOk ? <>
+          <FormField icon="⚡" label="عدد الامبيرات" value={amps} onChange={setAmps} number max={4} />
+          <FormField icon="🎁" label="أمبير هدية (غير محسوب بالمال)" value={gift} onChange={setGift} number max={4} />
+          <FormField icon="💵" label="مبلغ شهري ثابت (بدون تسعيرة)" value={fixed} onChange={setFixed} number max={9} />
+          <Check label="اشتراك مجاني (لا تُحسب عليه استحقاقات)" checked={free} onChange={setFree} bold />
+          <Check label="غير مفعل (يبقى في القائمة ولا يُحسب عليه ولا يدخل في الإحصائيات)" checked={off} onChange={setOff} bold />
+        </> : <div className="sub small">الأمبيرات والمبلغ الثابت والمجاني والتفعيل ونوع الاشتراك تعدّلها صلاحية الأسعار فقط.</div>}
         <div className="sub small">إذا كتبت مبلغاً ثابتاً يدفعه المشترك كل شهر نفس المبلغ بغض النظر عن التسعيرة. أمبيرات الهدية لا تُحسب عليه، لكنها تظهر في الإحصائيات ضمن العدد الحقيقي.</div>
         <FormField icon="#" label="رقم الجوزة" value={serial} onChange={setSerial} number max={6} />
-        {selBtn('🧩', 'الاشتراك', b.types.find(t => t.id === typeId)?.name ?? 'اختر الاشتراك', () => setSheet(true))}
-        {b.boards.length > 0 && <>
+        {moneyOk && selBtn('🧩', 'الاشتراك', b.types.find(t => t.id === typeId)?.name ?? 'اختر الاشتراك', () => setSheet(true))}
+        {allowedBoards.length > 0 && <>
           {selBtn('🔌', 'البورد', b.boards.find(x => x.id === boardId)?.name ?? 'بدون بورد', () => setPick('board'))}
           {boardId && b.fuses.some(f => f.boardId === boardId) && selBtn('🔋', 'الفيز', b.fuses.find(f => f.id === fuseId)?.name ?? 'بدون فيز', () => setPick('fuse'))}
         </>}
-        <FormField icon="📞" label="رقم الهاتف" value={phone} onChange={setPhone} phone max={11} counter />
+        {phoneOk && <FormField icon="📞" label="رقم الهاتف" value={phone} onChange={setPhone} phone max={11} counter />}
         <b style={{ fontSize: '1.0625rem', marginTop: 4 }}>تاريخ الاشتراك</b>
         <DateSelects y={yy} m={mm} d={dd} setY={setYy} setM={setMm} setD={setDd} years={Array.from({ length: 8 }, (_, i) => y0 + 1 - i)} />
         {!imported && <>
@@ -411,14 +420,14 @@ export function SubscriberForm({ cur, onClose, onDeleted, presetBoard = '', pres
         <FormField icon="🏠" label="رقم الدار (اختياري)" value={house} onChange={setHouse} max={30} />
         <FormField icon="📝" label="الملاحظات" value={note} onChange={setNote} max={200} lines={3} />
         {err && <b className="err">{err}</b>}
-        {cur && !Me.accountant && <Btn kind="text danger" full onClick={() => guard('حذف مشترك', async () => { await softDelete('subscribers', cur.id); ActLog.add('حذف مشترك: ' + cur.name); onDeleted?.() })}>حذف المشترك</Btn>}
+        {cur && Me.can('manager') && <Btn kind="text danger" full onClick={() => guard('حذف مشترك', async () => { await softDelete('subscribers', cur.id); ActLog.add('حذف مشترك: ' + cur.name); onDeleted?.() })}>حذف المشترك</Btn>}
       </div>
       <div className="foot"><Btn kind="round" full style={{ minHeight: 56 }} onClick={save}>{cur ? 'حفظ التغييرات' : 'إضافة'}</Btn></div>
       {pick && (
         <Sheet title={pick === 'board' ? 'البورد' : 'الفيز'} onClose={() => setPick('')}>
           {pick === 'board' ? <>
-            <ActionCard icon="➖" title="بدون بورد" sub="" button={!boardId ? '✓' : 'اختيار'} onClick={() => { setBoardId(''); setFuseId(''); setPick('') }} />
-            {b.boards.map(x => <ActionCard key={x.id} icon="🔌" title={x.name} sub={`${b.subs.filter(s => s.boardId === x.id).length} مشترك`} button={x.id === boardId ? '✓' : 'اختيار'} onClick={() => { if (boardId !== x.id) setFuseId(''); setBoardId(x.id); setPick('') }} />)}
+            {!boardScoped && <ActionCard icon="➖" title="بدون بورد" sub="" button={!boardId ? '✓' : 'اختيار'} onClick={() => { setBoardId(''); setFuseId(''); setPick('') }} />}
+            {allowedBoards.map(x => <ActionCard key={x.id} icon="🔌" title={x.name} sub={`${b.subs.filter(s => s.boardId === x.id).length} مشترك`} button={x.id === boardId ? '✓' : 'اختيار'} onClick={() => { if (boardId !== x.id) setFuseId(''); setBoardId(x.id); setPick('') }} />)}
           </> : <>
             <ActionCard icon="➖" title="بدون فيز" sub="" button={!fuseId ? '✓' : 'اختيار'} onClick={() => { setFuseId(''); setPick('') }} />
             {b.fuses.filter(f => f.boardId === boardId).map(f => <ActionCard key={f.id} icon="🔋" title={f.name} sub={`${b.subs.filter(s => s.fuseId === f.id).length} مشترك`} button={f.id === fuseId ? '✓' : 'اختيار'} onClick={() => { setFuseId(f.id); setPick('') }} />)}

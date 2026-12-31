@@ -23,7 +23,8 @@ const store = {
   get: (k: string) => localStorage.getItem('auth_' + k),
   set: (k: string, v: string) => localStorage.setItem('auth_' + k, v),
   del: (k: string) => localStorage.removeItem('auth_' + k),
-  clear: () => Object.keys(localStorage).filter(k => k.startsWith('auth_') && k !== 'auth_device_id').forEach(k => localStorage.removeItem(k)),
+  // the device id and the latest time seen survive a sign-out (turning the clock back must not be undone by signing out)
+  clear: () => Object.keys(localStorage).filter(k => k.startsWith('auth_') && k !== 'auth_device_id' && k !== 'auth_c_seen').forEach(k => localStorage.removeItem(k)),
 }
 const parseTime = (s: string) => { const t = Date.parse(s.slice(0, 19) + 'Z'); return isNaN(t) ? 0 : t }
 const rest = (p: string) => `${SUPABASE_URL}/rest/v1/${p}`
@@ -95,8 +96,18 @@ export class Api {
     const id = store.get('uid'); if (!id) return false
     this.setUser(id); this.email = store.get('uemail') ?? ''; return true
   }
-  cacheLicense(l: License) { store.set('c_lic', JSON.stringify(l)) }
+  /** The time used to judge the subscription: server time when known, and never earlier than the latest time this browser has seen. */
+  now(): number { return Math.max(Date.now() + this.clockOffset, Number(store.get('c_seen')) || 0) }
+  /** Remembers the latest time seen, so a clock that was turned back is still judged by the later time. */
+  noteTime() { const n = this.now(); if (n > (Number(store.get('c_seen')) || 0)) store.set('c_seen', String(n)) }
+  cacheLicense(l: License) { const n = this.now(); store.set('c_lic', JSON.stringify(l)); store.set('c_seen', String(n)); store.set('c_lic_at', String(n)) }
   cachedLicense(): License | null { try { return JSON.parse(store.get('c_lic') ?? 'null') } catch { return null } }
+  /** A saved licence is honoured offline for 30 days after it was last confirmed online; after that the app is browse-only until it connects. */
+  cachedLicenseChecked(): License | null {
+    const l = this.cachedLicense(); if (!l) return null
+    const at = Number(store.get('c_lic_at')) || 0
+    return at > 0 && this.now() - at > 30 * 86_400_000 ? { ...l, active: false } : l
+  }
   cacheProfile(p: Profile | null) { store.set('c_prof', JSON.stringify(p)) }
   cachedProfile(): Profile | null { try { return JSON.parse(store.get('c_prof') ?? 'null') } catch { return null } }
 
@@ -234,7 +245,14 @@ export class Api {
   async markRead(id: string) {
     try { await this.call('POST', rest('notification_reads?on_conflict=owner_id,notification_id'), JSON.stringify({ notification_id: id })) } catch { /* ignore */ }
   }
-  logout() { this.token = null; this.setUser(null); this.email = ''; this.dataOwner = null; store.clear() }
+  logout() {
+    const t = this.token
+    this.token = null; this.setUser(null); this.email = ''; this.dataOwner = null; store.clear()
+    // The next person on this browser starts with no permissions, no board list and no names from the previous login.
+    Me.perms = new Set(); Me.boardIds = new Set(); Me.names = {}; Me.emit()
+    // End this session on the server too, so a copied login can no longer be used (best effort, never blocks or fails the sign-out).
+    if (t) fetch(`${SUPABASE_URL}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {})
+  }
 
   async tgStatus(): Promise<TgStatus> {
     const r = JSON.parse(await this.call('POST', `${SUPABASE_URL}/functions/v1/tg-link`, JSON.stringify({ action: 'status' })))

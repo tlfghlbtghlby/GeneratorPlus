@@ -3,6 +3,7 @@ import { db, dropClean, resetAttempts, put } from './db'
 import type { TName } from './db'
 import { AmpPriceE, BoardE, DebtE, FuseE, OpsE, PaymentE, ResourceE, SubscriberE, SubTypeE, WalletE } from './types'
 import { Frozen } from './frozen'
+import { okYm } from './util'
 
 export interface SyncState { running: boolean; lastOk: number; error: string; phase?: 'down' | 'up'; pct?: number; detail?: string }
 const MAX_TRIES = 5, OVERLAP_MS = 120_000, PAGE = 500
@@ -294,11 +295,13 @@ export class SyncEngine {
         fixedAmount: num(o.fixed_amount), giftAmps: num(o.gift_amps), isFree: o.is_free === true, houseNumber: nn(o.house_number) } as SubscriberE)
     })
     await this.pullTable('payments', async o => {
+      if (!okYm(String(o.month))) return   // a date outside yyyy-MM-dd (for example a 5-digit year) is never stored
       if ((await D.payments.get(o.id))?.dirty) return
       await put('payments', { id: o.id, subscriberId: o.subscriber_id, amount: num(o.amount), month: String(o.month).slice(0, 7), note: nn(o.note),
         createdAt: api.parseServerTime(o.created_at), updatedAt: api.parseServerTime(o.updated_at), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0, createdBy: nn(o.created_by) } as PaymentE)
     })
     await this.pullTable('resources', async o => {
+      if (!okYm(String(o.month))) return
       if ((await D.resources.get(o.id))?.dirty) return
       await put('resources', { id: o.id, kind: o.kind, amount: num(o.amount), month: String(o.month).slice(0, 7), note: nn(o.note),
         createdAt: api.parseServerTime(o.created_at), updatedAt: api.parseServerTime(o.updated_at), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as ResourceE)
@@ -309,11 +312,13 @@ export class SyncEngine {
         createdAt: api.parseServerTime(o.created_at), updatedAt: api.parseServerTime(o.updated_at), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as OpsE)
     })
     await this.pullTable('manual_debts', async o => {
+      if (!okYm(String(o.due_date))) return
       const l = await D.manual_debts.get(o.id); if (l && this.localWins(l.dirty, l.updatedAt, o)) return
       await put('manual_debts', { id: o.id, subscriberId: o.subscriber_id, amount: num(o.amount), date: o.due_date, note: nn(o.note),
         updatedAt: this.editTime(o), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as DebtE)
     })
     await this.pullTable('amp_prices', async o => {
+      if (!okYm(String(o.month))) return
       const l = await D.amp_prices.get(o.id); if (l && this.localWins(l.dirty, l.updatedAt, o)) return
       await put('amp_prices', { id: o.id, typeId: o.sub_type_id, month: String(o.month).slice(0, 10), price: num(o.price),
         updatedAt: this.editTime(o), deletedAt: this.del(o), dirty: false, pushed: true, attempts: 0 } as AmpPriceE)

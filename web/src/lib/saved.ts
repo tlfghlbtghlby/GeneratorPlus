@@ -30,5 +30,6 @@ export const rememberAccountant = (owner: string, p: Profile | null, id: string,
 })
 /** The phone number an accountant typed to sign in, kept so that their circle asks for the password only. */
 export const notePhone = (id: string, phone: string) => { try { localStorage.setItem('gp_ph_' + id, phone) } catch { /* ignore */ } }
-export const removeGen = (owner: string) => save(savedAll().filter(g => g.owner !== owner))
-export const removeAcc = (owner: string, id: string) => save(savedAll().map(g => g.owner === owner ? { ...g, accs: g.accs.filter(a => a.id !== id) } : g))
+const forgetPhone = (id: string) => { try { localStorage.removeItem('gp_ph_' + id) } catch { /* ignore */ } }
+export const removeGen = (owner: string) => { savedAll().filter(g => g.owner === owner).forEach(g => g.accs.forEach(a => forgetPhone(a.id))); save(savedAll().filter(g => g.owner !== owner)) }
+export const removeAcc = (owner: string, id: string) => { forgetPhone(id); save(savedAll().map(g => g.owner === owner ? { ...g, accs: g.accs.filter(a => a.id !== id) } : g)) }

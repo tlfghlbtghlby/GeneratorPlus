@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { assignBoard, clearBoard, clearFuse, deleteFusesOf, put, softDelete, touch } from '../lib/db'
+import { Me } from '../lib/api'
 import { ActLog } from '../lib/prefs'
 import { printText } from '../lib/receipt'
 import { BoardE, FuseE } from '../lib/types'
@@ -63,11 +64,11 @@ function BoardView({ board, onBack, setView, openFuse, openSheet }: { board: Boa
           const subs = b.subs.filter(s => s.boardId === board.id).sort((x, y) => x.serial - y.serial)
           toast(await printText(board.name + '\n' + '-'.repeat(30) + '\n' + subs.map(s => `${s.serial}. ${s.name} - ${s.amps}`).join('\n')))
         }}>🖨</button>
-        <button style={{ fontSize: '1.3rem', padding: 10, color: 'var(--error)' }} onClick={() => guard('حذف بورد', async () => {
+        {Me.can('manager') && <button style={{ fontSize: '1.3rem', padding: 10, color: 'var(--error)' }} onClick={() => guard('حذف بورد', async () => {
           const t = Date.now(); await clearBoard(board.id, t); await deleteFusesOf(board.id, t); await softDelete('boards', board.id, t); ActLog.add('حذف بورد ' + board.name); onBack()
-        })}>🗑</button></>} />
+        })}>🗑</button>}</>} />
       <Field label="اسم البورد" value={name} onChange={setName}
-        right={name.trim() !== board.name && name.trim() ? <Btn kind="text" onClick={() => put('boards', touch({ ...board, name: name.trim() }))}>حفظ</Btn> : undefined} />
+        right={Me.can('manager') && name.trim() !== board.name && name.trim() ? <Btn kind="text" onClick={() => put('boards', touch({ ...board, name: name.trim() }))}>حفظ</Btn> : undefined} />
       <b style={{ fontSize: '1.125rem', padding: '16px 0 6px' }}>الفيزات</b>
       <div className="scroll" style={{ flex: 1 }}>
         {myFuses.length === 0 ? <div className="col center" style={{ flex: 1, padding: 30 }}><div style={{ fontSize: '1.125rem' }}>لا يوجد فيزات</div><div className="sub">هذا البورد لا يحتوي على اي فيز</div></div>
@@ -75,7 +76,7 @@ function BoardView({ board, onBack, setView, openFuse, openSheet }: { board: Boa
       </div>
       <div className="col gap8 foot">
         <Btn kind="out round" full onClick={openSheet}>اضافة فيز</Btn>
-        <Btn kind="out round" full onClick={() => setView('import')}>استيراد المشتركين</Btn>
+        {Me.can('manager') && <Btn kind="out round" full onClick={() => setView('import')}>استيراد المشتركين</Btn>}
         <Btn kind="round" full onClick={() => setView('addsub')}>اضافة مشترك</Btn>
       </div>
     </div>)
@@ -94,7 +95,7 @@ function FuseView({ fuse, onBack, onAdd, onMoved }: { fuse: FuseE; onBack: () =>
       </div>
       <div className="col gap10 foot">
         <Btn kind="round" full onClick={onAdd}>إضافة مشترك</Btn>
-        <Btn kind="out round danger" full onClick={() => guard('حذف فيز', async () => { const t = Date.now(); await clearFuse(fuse.id, t); await softDelete('fuses', fuse.id, t); ActLog.add('حذف فيز ' + fuse.name); onBack() })}>حذف الفيز</Btn>
+        {Me.can('manager') && <Btn kind="out round danger" full onClick={() => guard('حذف فيز', async () => { const t = Date.now(); await clearFuse(fuse.id, t); await softDelete('fuses', fuse.id, t); ActLog.add('حذف فيز ' + fuse.name); onBack() })}>حذف الفيز</Btn>}
         <Btn kind="round" full onClick={async () => {
           if (name.trim()) await put('fuses', touch({ ...fuse, name: name.trim(), boardId: target }))
           if (target !== fuse.boardId) onMoved(target)

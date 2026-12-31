@@ -7,14 +7,14 @@ import { OldPay } from '../lib/oldpay'
 import { ActLog, lp } from '../lib/prefs'
 import { multiReceiptText, printText, receiptNoOf, receiptPlain, receiptText, renderReceipt, paperDots, STATEMENT_URL } from '../lib/receipt'
 import { DebtE, DebtRow, PaymentE, SubscriberE, WAIVE_MARK, isWaive } from '../lib/types'
-import { money, monthLabel, uuid, waLink, ymd, currentMonth } from '../lib/util'
+import { money, monthLabel, dayLabel, cleanNote, uuid, waLink, ymd, currentMonth } from '../lib/util'
 import { Btn, Check, Dialog, Field, Sheet, guard, toast } from './kit'
 import { SheetRow, WaBtn, openLink, shareText } from './common'
 
 export type PayKind = 'PARTIAL' | 'CUT' | 'FREE'
 const KINDS: [PayKind, string][] = [['PARTIAL', 'تسديد جزئي'], ['CUT', 'تسديد مقطوع'], ['FREE', 'تسديد مجاني']]
 const baseRow = (now: number) => ({ updatedAt: now, deletedAt: null, dirty: true, pushed: false, attempts: 0 })
-const mm = (m: string) => m.length >= 7 ? +m.slice(5, 7) + '/' + m.slice(0, 4) : m
+const mm = (m: string) => monthLabel(m)
 
 export function PaymentSheet({ s, left, typeName = '', month = '', ampPrice = 0, onClose, onSave }: {
   s: SubscriberE; left: number; typeName?: string; month?: string; ampPrice?: number; onClose: () => void
@@ -57,7 +57,7 @@ export function PaymentSheet({ s, left, typeName = '', month = '', ampPrice = 0,
             if (kind === 'FREE' && left <= 0) setErr('لا يوجد مبلغ مطلوب')
             else if (kind !== 'FREE' && a <= 0) setErr('اكتب مبلغاً صحيحاً')
             else if (kind === 'CUT' && a > left) setErr('المبلغ أكبر من المطلوب')
-            else onSave(a, note.trim(), kind, print)
+            else onSave(a, cleanNote(note), kind, print)
           }}>تسجيل</Btn>
         </div>
       </>}
@@ -72,9 +72,9 @@ export async function recordPayment(b: Book, s: SubscriberE, month: string, left
   const cash = kind === 'FREE' ? 0 : amount
   const waive = kind === 'PARTIAL' ? 0 : kind === 'CUT' ? Math.max(left - amount, 0) : left
   let made: PaymentE | null = null
-  if (cash > 0) { made = { id: uuid(), subscriberId: s.id, amount: cash, month, note, createdAt: now, createdBy: Me.id, ...baseRow(now) }; await put('payments', made) }
+  if (cash > 0) { made = { id: uuid(), subscriberId: s.id, amount: cash, month, note: cleanNote(note), createdAt: now, createdBy: Me.id, ...baseRow(now) }; await put('payments', made) }
   if (waive > 0) {
-    const tag = WAIVE_MARK + ' ' + (kind === 'FREE' ? 'تسديد مجاني' : 'تسديد مقطوع') + (note ? ' - ' + note : '')
+    const tag = WAIVE_MARK + ' ' + (kind === 'FREE' ? 'تسديد مجاني' : 'تسديد مقطوع') + (cleanNote(note) ? ' - ' + cleanNote(note) : '')
     const w: PaymentE = { id: uuid(), subscriberId: s.id, amount: waive, month, note: tag, createdAt: now + 1, createdBy: Me.id, ...baseRow(now + 1) }
     await put('payments', w); if (!made) made = w
   }
@@ -84,7 +84,7 @@ export async function recordPayment(b: Book, s: SubscriberE, month: string, left
     const t = receiptText('مولدة+', s.name, money(cash), monthLabel(month), { serial: s.serial, amps: s.amps, ampPrice: b.priceAt(s.typeId, month), debt: rest, sub: s, book: b, at: made?.createdAt ?? now, payType: kind === 'CUT' ? 'تسديد مقطوع' : '' })
     toast(await printText(t, s.token ? STATEMENT_URL + s.token : null))
   }
-  if (cash > 0 && s.phone.trim() && lp.waOn() && lp.waAfterPay() && Me.can('wa')) {
+  if (cash > 0 && s.phone.trim() && lp.waOn() && lp.waAfterPay() && Me.can('wa') && Me.can('phones')) {
     const msg = lp.payTemplate().replace('{الاسم}', s.name).replace('{المبلغ}', money(cash)).replace('{الشهر}', monthLabel(month)).replace('{المتبقي}', money(rest))
     openLink(waLink(s.phone, msg))
   }
@@ -101,7 +101,7 @@ export function ReceiptSheet({ p, s, typeName, ampPrice, due, who, canCancel, te
   const kindText = !w && p.amount >= due && due > 0 ? 'تسديد كامل' : w ? (p.note.replace(WAIVE_MARK, '').trim().split(' - ')[0] || 'إعفاء') : 'تسديد جزئي'
   const [preview, setPreview] = useState(false)
   const qr = s.token ? STATEMENT_URL + s.token : null
-  const share = () => (s.phone.trim() ? openLink(waLink(s.phone, receiptPlain(text))) : shareText(receiptPlain(text)))
+  const share = () => (s.phone.trim() && Me.can('phones') ? openLink(waLink(s.phone, receiptPlain(text))) : shareText(receiptPlain(text)))
   return (
     <Sheet onClose={onClose}>
       <div className="row"><h3 className="w1">وصل السداد</h3><button style={{ fontSize: '1.25rem', padding: 8 }} onClick={() => shareText(receiptPlain(text))}>↗</button><button style={{ fontSize: '1.25rem', padding: 8 }} onClick={onClose}>✕</button></div>
@@ -159,7 +159,7 @@ export function QrSheet({ link, token, onClose }: { link: string; token: string;
 }
 
 const debtLabel = (d: DebtRow) => {
-  const day = d.month.length >= 10 ? +d.month.slice(8, 10) + '/' + +d.month.slice(5, 7) + '/' + d.month.slice(0, 4) : d.month
+  const day = dayLabel(d.month)
   return d.manualId ? 'دين ' + day + (d.note ? ` (${d.note})` : '') : monthLabel(d.month.slice(0, 7))
 }
 
@@ -188,7 +188,7 @@ export function MultiPaySheet({ s, b, debts, onClose }: { s: SubscriberE; b: Boo
         <div className="sub">المتبقي على المشترك: {money(after)}</div>
         {made.length > 0 && <>
           <Btn full kind="round" onClick={async () => toast(await printText(t, s.token ? STATEMENT_URL + s.token : null))}>طباعة الوصل</Btn>
-          <WaBtn onClick={() => (s.phone.trim() ? openLink(waLink(s.phone, receiptPlain(t))) : shareText(receiptPlain(t)))}>إرسال الوصل على الوتساب</WaBtn>
+          <WaBtn onClick={() => (s.phone.trim() && Me.can('phones') ? openLink(waLink(s.phone, receiptPlain(t))) : shareText(receiptPlain(t)))}>إرسال الوصل على الوتساب</WaBtn>
         </>}
         <Btn full kind="out round" onClick={onClose}>إغلاق</Btn>
       </Sheet>
@@ -201,10 +201,10 @@ export function MultiPaySheet({ s, b, debts, onClose }: { s: SubscriberE; b: Boo
     const now = Date.now(); let rest = a
     const made: PaymentE[] = [], waives: PaymentE[] = []
     const clearAll = kind !== 'PARTIAL'
-    const tag = WAIVE_MARK + ' ' + (kind === 'FREE' ? 'تسديد مجاني' : 'تسديد مقطوع') + (note.trim() ? ' - ' + note.trim() : '')
+    const tag = WAIVE_MARK + ' ' + (kind === 'FREE' ? 'تسديد مجاني' : 'تسديد مقطوع') + (cleanNote(note) ? ' - ' + cleanNote(note) : '')
     for (const d of chosen) {
       const p = Math.min(rest, d.left); rest -= p
-      if (p > 0) made.push({ id: uuid(), subscriberId: s.id, amount: p, month: d.month.slice(0, 7), note: note.trim(), createdAt: now, createdBy: Me.id, ...baseRow(now) })
+      if (p > 0) made.push({ id: uuid(), subscriberId: s.id, amount: p, month: d.month.slice(0, 7), note: cleanNote(note), createdAt: now, createdBy: Me.id, ...baseRow(now) })
       const w = clearAll ? d.left - p : 0
       if (w > 0) waives.push({ id: uuid(), subscriberId: s.id, amount: w, month: d.month.slice(0, 7), note: tag, createdAt: now + 1, createdBy: Me.id, ...baseRow(now + 1) })
       if (!clearAll && rest <= 0) break
