@@ -1013,7 +1013,7 @@ fun LicenseBanner(l: License, settings: RemoteSettings) {
     val wa = whatsappUrl(settings)
     val bg = if (frozen) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer
     val fg = if (frozen) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer
-    Row(Modifier.fillMaxWidth().background(bg).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(bg).statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (frozen) "انتهى اشتراكك. التطبيق للتصفح فقط، تواصل معنا للتجديد."
              else "يتبقى $left يوم على انتهاء الاشتراك. تواصل معنا للتسديد.",
             Modifier.weight(1f), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
